@@ -8,6 +8,19 @@ export async function updateSession(request: NextRequest) {
   const env = supabasePublicEnv();
   if (!env) return NextResponse.next({ request });
 
+  const path = request.nextUrl.pathname;
+  const code = request.nextUrl.searchParams.get("code");
+
+  // Google sometimes returns the sign-in code to the site root or /login.
+  // Finish it on the callback. Do not refresh the session on that request:
+  // a refresh here overwrites the cookies the callback is about to set.
+  if (code && path !== "/auth/callback") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/auth/callback";
+    return NextResponse.redirect(url);
+  }
+  if (path === "/auth/callback") return NextResponse.next({ request });
+
   let response = NextResponse.next({ request });
   const supabase = createServerClient(env.url, env.key, {
     cookies: {
@@ -30,7 +43,6 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const path = request.nextUrl.pathname;
   const isPublic = PUBLIC_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
   const isAsset = path.startsWith("/api/prayer-times");
 
