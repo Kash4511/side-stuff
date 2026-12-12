@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { todayISO } from "@/lib/dates";
+import { addDays, isFriday, todayISO } from "@/lib/dates";
+import { normalizeTime } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import type { AsrMethod, HabitType, Visibility } from "@/lib/types";
 
@@ -197,6 +198,85 @@ export async function archiveHabit(id: string) {
   return { ok: true as const };
 }
 
+export async function saveDayBlock(input: {
+  id?: string;
+  date: string;
+  name: string;
+  time: string;
+  onlyThisDay: boolean;
+}) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return { error: "Pick a day first." };
+  const name = input.name.trim();
+  if (!name) return { error: "Give the block a name." };
+  const planned = normalizeTime(input.time);
+  if (!/^\d{2}:\d{2}:\d{2}$/.test(planned)) return { error: "Use a time like 07:45." };
+
+  if (input.id) {
+    const { data: habit } = await supabase
+      .from("habits")
+      .select("friday_time, starts_on, archived_on")
+      .eq("id", input.id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (!habit) return { error: "That block is gone." };
+    const oneDay = habit.archived_on && habit.starts_on === habit.archived_on;
+    const patch: { name: string; planned_time?: string; friday_time?: string } = { name };
+    if (!oneDay && isFriday(input.date) && habit.friday_time) patch.friday_time = planned;
+    else patch.planned_time = planned;
+    const { error } = await supabase.from("habits").update(patch).eq("id", input.id).eq("user_id", user.id);
+    if (error) return { error: error.message };
+  } else {
+    const { data: existing } = await supabase
+      .from("habits")
+      .select("sort_order")
+      .eq("user_id", user.id)
+      .order("sort_order", { ascending: false })
+      .limit(1);
+    const { error } = await supabase.from("habits").insert({
+      user_id: user.id,
+      name,
+      category: "Plan",
+      type: "checkbox",
+      planned_time: planned,
+      visible_to_friends: true,
+      skip_on_exam: false,
+      sort_order: (existing?.[0]?.sort_order ?? 0) + 10,
+      starts_on: input.date,
+      archived: input.onlyThisDay,
+      archived_on: input.onlyThisDay ? input.date : null,
+    });
+    if (error) return { error: error.message };
+  }
+
+  refresh();
+  return { ok: true as const };
+}
+
+export async function removeDayBlock(id: string, date: string) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  const { data: habit } = await supabase
+    .from("habits")
+    .select("starts_on, archived_on")
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (!habit) return { error: "That block is gone." };
+  if (!(habit.archived_on && habit.starts_on === habit.archived_on)) {
+    return { error: "Routine blocks stay in Settings. This removes a one-day block." };
+  }
+  const { error } = await supabase
+    .from("habits")
+    .update({ archived: true, archived_on: addDays(date, -1) })
+    .eq("id", id)
+    .eq("user_id", user.id);
+  if (error) return { error: error.message };
+  refresh();
+  return { ok: true as const };
+}
+
 export async function reorderHabits(orderedIds: string[]) {
   const { supabase, user } = await context();
   if (!user) return { error: "Not signed in." };
@@ -217,6 +297,22 @@ export async function searchUsers(query: string) {
   const { data, error } = await supabase.rpc("search_users", { q: query });
   if (error) return { results: [], error: error.message };
   return { results: data ?? [] };
+}
+
+export async function addFriendByUsername(raw: string) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  const username = raw.trim().toLowerCase().replace(/^@/, "");
+  if (!/^[a-z0-9_]{3,20}$/.test(username)) return { error: "That link is not a username." };
+
+  const { data: me } = await supabase.from("profiles").select("username").eq("id", user.id).maybeSingle();
+  if (me?.username === username) return { error: "That's your own link." };
+
+  const { data, error } = await supabase.rpc("search_users", { q: username });
+  if (error) return { error: error.message };
+  const match = ((data ?? []) as { id: string; username: string }[]).find((row) => row.username === username);
+  if (!match) return { error: "No one uses that username." };
+  return sendFriendRequest(match.id);
 }
 
 export async function sendFriendRequest(addresseeId: string) {

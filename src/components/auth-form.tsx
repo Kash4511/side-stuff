@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { safeNext } from "@/lib/paths";
 import { createClient } from "@/lib/supabase/client";
 
 export function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
+  const next = safeNext(params.get("next")) ?? "/";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState(params.get("error") ? "Sign-in did not finish. Try again." : "");
@@ -24,7 +26,7 @@ export function LoginForm() {
       setError(signError.message);
       return;
     }
-    router.push("/");
+    router.push(next);
     router.refresh();
   }
 
@@ -46,13 +48,15 @@ export function LoginForm() {
           {pending ? "Signing in…" : "Sign in"}
         </button>
       </form>
-      <GoogleButton />
+      <GoogleButton next={next} />
     </AuthShell>
   );
 }
 
 export function SignupForm() {
   const router = useRouter();
+  const params = useSearchParams();
+  const next = safeNext(params.get("next")) ?? "/";
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -91,7 +95,7 @@ export function SignupForm() {
       setNotice("Check your email to confirm the account, then sign in.");
       return;
     }
-    router.push("/");
+    router.push(next);
     router.refresh();
   }
 
@@ -116,17 +120,20 @@ export function SignupForm() {
           {pending ? "Creating…" : "Create account"}
         </button>
       </form>
-      <GoogleButton />
+      <GoogleButton next={next} />
     </AuthShell>
   );
 }
 
-function GoogleButton() {
+function GoogleButton({ next }: { next: string }) {
   const [error, setError] = useState("");
 
   async function signIn() {
     setError("");
     const supabase = createClient();
+    if (next !== "/") {
+      document.cookie = `streaks-next=${encodeURIComponent(next)}; Path=/; Max-Age=600; SameSite=Lax`;
+    }
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: `${window.location.origin}/auth/callback` },

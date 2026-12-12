@@ -1,20 +1,23 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import { DayTimetable } from "@/components/day-timetable";
 import { assignUnit, savePlan, setUnitDone } from "@/lib/actions";
 import { addMonths, formatLong, formatMonth, monthGrid } from "@/lib/dates";
-import type { DailyPlan, StudyUnit } from "@/lib/types";
+import type { DailyPlan, Habit, StudyUnit } from "@/lib/types";
 
 export function PlanBoard({
   today,
   selected,
   plans,
   units,
+  habits,
 }: {
   today: string;
   selected: string;
   plans: DailyPlan[];
   units: StudyUnit[];
+  habits: Habit[];
 }) {
   const [cursor, setCursor] = useState(`${selected.slice(0, 7)}-01`);
   const [day, setDay] = useState(selected);
@@ -89,6 +92,11 @@ export function PlanBoard({
             );
           })}
         </div>
+        <DayTimetable
+          key={`${day}:${habits.map((habit) => `${habit.id}:${habit.planned_time}:${habit.friday_time}:${habit.name}:${habit.archived_on}`).join("|")}`}
+          day={day}
+          habits={habits}
+        />
         <DayForm
           key={`${day}:${plan?.main_study ?? ""}:${plan?.extra_task ?? ""}:${plan?.job_target ?? ""}:${plan?.is_exam_day}`}
           day={day}

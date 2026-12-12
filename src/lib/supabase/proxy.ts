@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { safeNext } from "@/lib/paths";
 import { supabasePublicEnv } from "@/lib/supabase/env";
 
 const PUBLIC_PREFIXES = ["/login", "/signup", "/auth"];
@@ -48,7 +49,10 @@ export async function updateSession(request: NextRequest) {
 
   if (!user && !isPublic && !isAsset && !path.startsWith("/api")) {
     const url = request.nextUrl.clone();
+    const next = safeNext(`${url.pathname}${url.search}`);
     url.pathname = "/login";
+    url.search = "";
+    if (next) url.searchParams.set("next", next);
     const redirect = NextResponse.redirect(url);
     response.cookies.getAll().forEach((cookie) => {
       redirect.cookies.set(cookie);
@@ -58,7 +62,10 @@ export async function updateSession(request: NextRequest) {
 
   if (user && (path === "/login" || path === "/signup")) {
     const url = request.nextUrl.clone();
-    url.pathname = "/";
+    const next = safeNext(url.searchParams.get("next")) ?? "/";
+    const dest = new URL(next, request.url);
+    url.pathname = dest.pathname;
+    url.search = dest.search;
     const redirect = NextResponse.redirect(url);
     response.cookies.getAll().forEach((cookie) => {
       redirect.cookies.set(cookie);

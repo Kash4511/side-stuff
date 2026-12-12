@@ -1,16 +1,27 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { safeNext } from "@/lib/paths";
 import { supabasePublicEnv } from "@/lib/supabase/env";
 
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
-  const requested = url.searchParams.get("next") ?? "/";
-  const next = requested.startsWith("/") && !requested.startsWith("//") ? requested : "/";
+  const fromQuery = url.searchParams.get("next");
+  let fromCookie: string | null = null;
+  const rawCookie = request.cookies.get("streaks-next")?.value;
+  if (rawCookie) {
+    try {
+      fromCookie = decodeURIComponent(rawCookie);
+    } catch {
+      fromCookie = null;
+    }
+  }
+  const next = safeNext(fromQuery ?? fromCookie) ?? "/";
   const env = supabasePublicEnv();
 
   if (code && env) {
     const success = NextResponse.redirect(new URL(next, url.origin));
+    success.cookies.set("streaks-next", "", { path: "/", maxAge: 0 });
     const supabase = createServerClient(env.url, env.key, {
       cookies: {
         getAll() {

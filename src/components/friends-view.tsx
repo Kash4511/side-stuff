@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Avatar } from "@/components/avatar";
-import { removeFriend, respondToRequest, searchUsers, sendFriendRequest } from "@/lib/actions";
+import { addFriendByUsername, removeFriend, respondToRequest, searchUsers, sendFriendRequest } from "@/lib/actions";
 import { personName } from "@/lib/format";
+import { usernameFromLink } from "@/lib/paths";
 import type { FriendCard } from "@/lib/types";
 
 type Result = {
@@ -14,8 +15,9 @@ type Result = {
   avatar_url: string | null;
 };
 
-export function FriendsView({ cards }: { cards: FriendCard[] }) {
+export function FriendsView({ cards, username }: { cards: FriendCard[]; username: string }) {
   const [query, setQuery] = useState("");
+  const [linkInput, setLinkInput] = useState("");
   const [results, setResults] = useState<Result[]>([]);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
@@ -41,8 +43,57 @@ export function FriendsView({ cards }: { cards: FriendCard[] }) {
     <div className="space-y-6">
       <header>
         <h1 className="serif text-4xl">Friends</h1>
-        <p className="mt-1 text-sm text-muted">Search by username. Private profiles stay hidden after you connect.</p>
+        <p className="mt-1 text-sm text-muted">Send your link, or paste a friend’s link. Private profiles stay hidden after you connect.</p>
       </header>
+
+      <section className="card space-y-3 p-4">
+        <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Your link</h2>
+        <p className="break-all text-sm">
+          {username ? `/add/${username}` : "Your username appears here after your profile exists."}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="h-11 rounded-full bg-fill px-4 text-sm text-white"
+            disabled={!username}
+            onClick={() => {
+              const link = `${window.location.origin}/add/${username}`;
+              navigator.clipboard.writeText(link).then(
+                () => setMessage("Link copied."),
+                () => setMessage(link),
+              );
+            }}
+          >
+            Copy link
+          </button>
+        </div>
+        <form
+          className="flex flex-wrap gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = usernameFromLink(linkInput);
+            if (!name) {
+              setMessage("Paste a full friend link, or a username like @aisha.");
+              return;
+            }
+            startTransition(async () => {
+              const result = await addFriendByUsername(name);
+              setMessage(result.error ?? `Request sent to @${name}.`);
+              if (!result.error) setLinkInput("");
+            });
+          }}
+        >
+          <input
+            value={linkInput}
+            onChange={(event) => setLinkInput(event.target.value)}
+            placeholder="Paste a friend link"
+            className="h-12 min-w-48 flex-1 rounded-2xl border border-line bg-paper px-4"
+          />
+          <button disabled={pending} className="h-12 rounded-full border border-line px-4 text-sm">
+            Add
+          </button>
+        </form>
+      </section>
 
       <label className="block">
         <span className="sr-only">Search users</span>

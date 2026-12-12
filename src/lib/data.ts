@@ -140,6 +140,12 @@ export async function loadLeaderboard(userId: string, today: string) {
   };
 }
 
+export async function loadOwnHabits(userId: string) {
+  const { supabase } = await requireUser();
+  const { data } = await supabase.from("habits").select("*").eq("user_id", userId).order("sort_order");
+  return (data ?? []) as Habit[];
+}
+
 export async function loadPlan(userId: string) {
   const { supabase } = await requireUser();
   const [plans, units] = await Promise.all([

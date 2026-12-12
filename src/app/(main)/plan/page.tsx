@@ -1,6 +1,6 @@
 import { PlanBoard } from "@/components/plan-board";
 import { todayISO } from "@/lib/dates";
-import { loadPlan, loadProfile, requireUser } from "@/lib/data";
+import { loadOwnHabits, loadPlan, loadProfile, requireUser } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
 export const metadata = { title: "Plan" };
@@ -18,7 +18,7 @@ export default async function PlanPage({
   const today = todayISO(profile.timezone);
   const { d } = await searchParams;
   const selected = d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : today;
-  const { plans, units } = await loadPlan(user.id);
+  const [{ plans, units }, habits] = await Promise.all([loadPlan(user.id), loadOwnHabits(user.id)]);
 
-  return <PlanBoard today={today} selected={selected} plans={plans} units={units} />;
+  return <PlanBoard today={today} selected={selected} plans={plans} units={units} habits={habits} />;
 }
