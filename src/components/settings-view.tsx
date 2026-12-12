@@ -1,0 +1,349 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { archiveHabit, linkDemoFriends, reorderHabits, saveHabit, signOut, updateProfile } from "@/lib/actions";
+import type { AsrMethod, Habit, HabitType, Profile, Visibility } from "@/lib/types";
+import { CATEGORIES } from "@/lib/types";
+
+export function SettingsView({ profile, habits }: { profile: Profile; habits: Habit[] }) {
+  return (
+    <div className="mx-auto max-w-2xl space-y-8">
+      <header>
+        <h1 className="serif text-4xl">Settings</h1>
+        <p className="mt-1 text-sm text-muted">City, privacy, habits, and the streak rule.</p>
+      </header>
+      <ProfileForm profile={profile} />
+      <HabitEditor
+        key={habits.map((habit) => `${habit.id}:${habit.sort_order}:${habit.name}:${habit.visible_to_friends}`).join("|")}
+        habits={habits}
+      />
+      <section className="card space-y-3 p-4">
+        <h2 className="text-lg">Data</h2>
+        <a href="/api/export" className="inline-flex h-11 items-center rounded-full border border-line px-4 text-sm">
+          Export CSV
+        </a>
+        <DemoButton />
+        <form action={signOut}>
+          <button className="h-11 rounded-full px-4 text-sm text-amber">Sign out</button>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function ProfileForm({ profile }: { profile: Profile }) {
+  const [form, setForm] = useState({
+    username: profile.username,
+    display_name: profile.display_name ?? "",
+    avatar_url: profile.avatar_url ?? "",
+    city: profile.city,
+    country: profile.country,
+    asr_method: profile.asr_method,
+    visibility: profile.visibility,
+    streak_threshold: profile.streak_threshold,
+    timezone: profile.timezone,
+    exam_date: profile.exam_date,
+    reminder_enabled: profile.reminder_enabled,
+    reminder_minutes: profile.reminder_minutes,
+  });
+  const [message, setMessage] = useState("");
+  const [pending, startTransition] = useTransition();
+
+  function set<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  return (
+    <form
+      className="card space-y-4 p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setMessage("");
+        startTransition(async () => {
+          const result = await updateProfile(form);
+          setMessage(result.error ?? "Saved.");
+        });
+      }}
+    >
+      <h2 className="text-lg">Profile</h2>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Text label="Display name" value={form.display_name} onChange={(value) => set("display_name", value)} />
+        <Text label="Username" value={form.username} onChange={(value) => set("username", value)} />
+        <Text label="Avatar URL" value={form.avatar_url} onChange={(value) => set("avatar_url", value)} />
+        <Text label="City" value={form.city} onChange={(value) => set("city", value)} />
+        <Text label="Country" value={form.country} onChange={(value) => set("country", value)} />
+        <Text label="Timezone" value={form.timezone} onChange={(value) => set("timezone", value)} />
+        <label className="text-sm">
+          <span className="mb-1 block text-muted">Asr calculation</span>
+          <select
+            value={form.asr_method}
+            onChange={(event) => set("asr_method", event.target.value as AsrMethod)}
+            className="h-12 w-full rounded-2xl border border-line bg-paper px-3"
+          >
+            <option value="hanafi">Hanafi</option>
+            <option value="standard">Standard (Shafi&apos;i)</option>
+          </select>
+        </label>
+        <label className="text-sm">
+          <span className="mb-1 block text-muted">Profile</span>
+          <select
+            value={form.visibility}
+            onChange={(event) => set("visibility", event.target.value as Visibility)}
+            className="h-12 w-full rounded-2xl border border-line bg-paper px-3"
+          >
+            <option value="friends">Friends only</option>
+            <option value="private">Private</option>
+          </select>
+        </label>
+        <label className="text-sm">
+          <span className="mb-1 block text-muted">Finals date</span>
+          <input
+            type="date"
+            value={form.exam_date}
+            onChange={(event) => set("exam_date", event.target.value)}
+            className="h-12 w-full rounded-2xl border border-line bg-paper px-3"
+          />
+        </label>
+        <label className="text-sm">
+          <span className="mb-1 flex justify-between text-muted">
+            Streak threshold <span>{form.streak_threshold}%</span>
+          </span>
+          <input
+            type="range"
+            min={40}
+            max={100}
+            value={form.streak_threshold}
+            onChange={(event) => set("streak_threshold", Number(event.target.value))}
+            className="w-full accent-moss"
+          />
+        </label>
+      </div>
+      <label className="flex items-center gap-3 text-sm">
+        <input
+          type="checkbox"
+          className="h-5 w-5 accent-moss"
+          checked={form.reminder_enabled}
+          onChange={async (event) => {
+            if (event.target.checked && "Notification" in window) {
+              const permission = await Notification.requestPermission();
+              if (permission !== "granted") {
+                setMessage("Notifications are blocked in this browser.");
+                return;
+              }
+            }
+            set("reminder_enabled", event.target.checked);
+          }}
+        />
+        Remind me before prayer times while the app is open
+      </label>
+      <label className="block text-sm">
+        <span className="mb-1 block text-muted">Minutes before</span>
+        <input
+          type="number"
+          min={1}
+          max={120}
+          value={form.reminder_minutes}
+          onChange={(event) => set("reminder_minutes", Number(event.target.value))}
+          className="h-12 w-28 rounded-2xl border border-line bg-paper px-3"
+        />
+      </label>
+      <button disabled={pending} className="h-12 rounded-full bg-fill px-6 text-white disabled:opacity-60">
+        {pending ? "Saving…" : "Save profile"}
+      </button>
+      {message ? <p className="text-sm text-muted">{message}</p> : null}
+    </form>
+  );
+}
+
+function HabitEditor({ habits }: { habits: Habit[] }) {
+  const [rows, setRows] = useState(habits);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [message, setMessage] = useState("");
+  const [pending, startTransition] = useTransition();
+
+  function move(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= rows.length) return;
+    const next = [...rows];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    setRows(next);
+    startTransition(async () => {
+      const result = await reorderHabits(next.map((habit) => habit.id));
+      if (result.error) setMessage(result.error);
+    });
+  }
+
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg">Habits</h2>
+        <button type="button" className="text-sm text-moss-strong" onClick={() => setAdding((value) => !value)}>
+          {adding ? "Close" : "Add habit"}
+        </button>
+      </div>
+      <p className="text-sm text-muted">
+        Private habits still count for you. Friends only see the ones you leave visible, plus your overall percent.
+      </p>
+      {adding ? (
+        <HabitForm
+          onDone={(error) => {
+            setMessage(error ?? "Habit added. Refresh if the list looks stale.");
+            setAdding(false);
+          }}
+        />
+      ) : null}
+      <ul className="space-y-2">
+        {rows.map((habit, index) => (
+          <li key={habit.id} className="card p-3">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <p className="truncate">{habit.name}</p>
+                <p className="text-xs uppercase tracking-wide text-muted">
+                  {habit.category} · {habit.type}
+                  {habit.visible_to_friends ? "" : " · private"}
+                </p>
+              </div>
+              <IconButton label="Move up" onClick={() => move(index, -1)}>↑</IconButton>
+              <IconButton label="Move down" onClick={() => move(index, 1)}>↓</IconButton>
+              <button type="button" className="h-11 px-2 text-sm" onClick={() => setEditing(editing === habit.id ? null : habit.id)}>
+                Edit
+              </button>
+            </div>
+            {editing === habit.id ? (
+              <HabitForm
+                habit={habit}
+                onDone={(error) => {
+                  setMessage(error ?? "Saved.");
+                  if (!error) setEditing(null);
+                }}
+              />
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {message ? <p className="text-sm text-muted">{message}</p> : null}
+      {pending ? <p className="text-xs text-muted">Updating order…</p> : null}
+    </section>
+  );
+}
+
+function HabitForm({ habit, onDone }: { habit?: Habit; onDone: (error?: string) => void }) {
+  const [name, setName] = useState(habit?.name ?? "");
+  const [category, setCategory] = useState(habit?.category ?? "Study");
+  const [type, setType] = useState<HabitType>(habit?.type ?? "checkbox");
+  const [target, setTarget] = useState(habit?.target ?? 10);
+  const [time, setTime] = useState(habit?.planned_time?.slice(0, 5) ?? "");
+  const [visible, setVisible] = useState(habit?.visible_to_friends ?? true);
+  const [skip, setSkip] = useState(habit?.skip_on_exam ?? false);
+  const [pending, startTransition] = useTransition();
+
+  return (
+    <form
+      className="mt-3 grid gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        startTransition(async () => {
+          const result = await saveHabit({
+            id: habit?.id,
+            name,
+            category,
+            type,
+            target: type === "counter" ? target : null,
+            planned_time: time || null,
+            visible_to_friends: visible,
+            skip_on_exam: skip,
+          });
+          onDone(result.error);
+        });
+      }}
+    >
+      <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" className="h-12 rounded-2xl border border-line bg-paper px-3" />
+      <div className="grid grid-cols-2 gap-2">
+        <select value={category} onChange={(event) => setCategory(event.target.value)} className="h-12 rounded-2xl border border-line bg-paper px-3">
+          {CATEGORIES.map((item) => (
+            <option key={item}>{item}</option>
+          ))}
+        </select>
+        <select value={type} onChange={(event) => setType(event.target.value as HabitType)} className="h-12 rounded-2xl border border-line bg-paper px-3">
+          <option value="checkbox">Checkbox</option>
+          <option value="counter">Counter</option>
+        </select>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="h-12 rounded-2xl border border-line bg-paper px-3" />
+        {type === "counter" ? (
+          <input type="number" min={1} value={target ?? 1} onChange={(event) => setTarget(Number(event.target.value))} className="h-12 rounded-2xl border border-line bg-paper px-3" />
+        ) : null}
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={visible} onChange={(event) => setVisible(event.target.checked)} className="h-5 w-5 accent-moss" />
+        Visible to friends
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={skip} onChange={(event) => setSkip(event.target.checked)} className="h-5 w-5 accent-moss" />
+        Skip on exam days
+      </label>
+      <div className="flex gap-2">
+        <button disabled={pending} className="h-11 rounded-full bg-fill px-4 text-sm text-white">
+          {habit ? "Save habit" : "Add"}
+        </button>
+        {habit ? (
+          <button
+            type="button"
+            className="h-11 rounded-full px-4 text-sm text-amber"
+            onClick={() => {
+              startTransition(async () => {
+                const result = await archiveHabit(habit.id);
+                onDone(result.error);
+              });
+            }}
+          >
+            Archive
+          </button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+function DemoButton() {
+  const [message, setMessage] = useState("");
+  const [pending, startTransition] = useTransition();
+  return (
+    <div>
+      <button
+        type="button"
+        disabled={pending}
+        className="h-11 rounded-full border border-line px-4 text-sm"
+        onClick={() => {
+          startTransition(async () => {
+            const result = await linkDemoFriends();
+            setMessage(result.error ?? "Demo friends added. Open Friends or Ranks.");
+          });
+        }}
+      >
+        Add demo friends
+      </button>
+      {message ? <p className="mt-2 text-sm text-muted">{message}</p> : null}
+    </div>
+  );
+}
+
+function Text({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="text-sm">
+      <span className="mb-1 block text-muted">{label}</span>
+      <input value={value} onChange={(event) => onChange(event.target.value)} className="h-12 w-full rounded-2xl border border-line bg-paper px-3" />
+    </label>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-label={label} onClick={onClick} className="grid h-11 w-11 place-items-center rounded-full border border-line">
+      {children}
+    </button>
+  );
+}

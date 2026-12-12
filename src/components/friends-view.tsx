@@ -1,0 +1,190 @@
+"use client";
+
+import Link from "next/link";
+import { useState, useTransition } from "react";
+import { Avatar } from "@/components/avatar";
+import { removeFriend, respondToRequest, searchUsers, sendFriendRequest } from "@/lib/actions";
+import { personName } from "@/lib/format";
+import type { FriendCard } from "@/lib/types";
+
+type Result = {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+};
+
+export function FriendsView({ cards }: { cards: FriendCard[] }) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Result[]>([]);
+  const [message, setMessage] = useState("");
+  const [pending, startTransition] = useTransition();
+
+  const accepted = cards.filter((card) => card.friendship_status === "accepted");
+  const incoming = cards.filter((card) => card.friendship_status === "pending" && card.direction === "incoming");
+  const outgoing = cards.filter((card) => card.friendship_status === "pending" && card.direction === "outgoing");
+
+  function onSearch(value: string) {
+    setQuery(value);
+    if (value.trim().length < 2) {
+      setResults([]);
+      return;
+    }
+    startTransition(async () => {
+      const found = await searchUsers(value.trim());
+      if (found.error) setMessage(found.error);
+      setResults(found.results as Result[]);
+    });
+  }
+
+  return (
+    <div className="space-y-6">
+      <header>
+        <h1 className="serif text-4xl">Friends</h1>
+        <p className="mt-1 text-sm text-muted">Search by username. Private profiles stay hidden after you connect.</p>
+      </header>
+
+      <label className="block">
+        <span className="sr-only">Search users</span>
+        <input
+          value={query}
+          onChange={(event) => onSearch(event.target.value)}
+          placeholder="Search username"
+          className="h-12 w-full rounded-2xl border border-line bg-card px-4"
+        />
+      </label>
+
+      {results.length > 0 ? (
+        <ul className="space-y-2">
+          {results.map((person) => {
+            const known = cards.find((card) => card.friend_id === person.id);
+            return (
+              <li key={person.id} className="card flex items-center gap-3 p-3">
+                <Avatar name={person.display_name} username={person.username} url={person.avatar_url} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate">{personName(person.display_name, person.username)}</p>
+                  <p className="text-sm text-muted">@{person.username}</p>
+                </div>
+                {known?.friendship_status === "accepted" ? (
+                  <span className="text-sm text-muted">Friends</span>
+                ) : known ? (
+                  <span className="text-sm text-muted">Pending</span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    className="h-11 rounded-full bg-fill px-4 text-sm text-white"
+                    onClick={() => {
+                      startTransition(async () => {
+                        const result = await sendFriendRequest(person.id);
+                        setMessage(result.error ?? "Request sent.");
+                      });
+                    }}
+                  >
+                    Add
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+
+      {incoming.length > 0 ? (
+        <section>
+          <h2 className="mb-2 text-sm uppercase tracking-[0.14em] text-muted">Requests</h2>
+          <ul className="space-y-2">
+            {incoming.map((card) => (
+              <li key={card.friend_id} className="card flex items-center gap-3 p-3">
+                <Avatar name={card.display_name} username={card.username} url={card.avatar_url} />
+                <p className="min-w-0 flex-1 truncate">@{card.username}</p>
+                <button
+                  type="button"
+                  className="h-11 rounded-full bg-fill px-4 text-sm text-white"
+                  onClick={() => {
+                    startTransition(async () => {
+                      await respondToRequest(card.friend_id, true);
+                    });
+                  }}
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  className="h-11 rounded-full border border-line px-4 text-sm"
+                  onClick={() => {
+                    startTransition(async () => {
+                      await respondToRequest(card.friend_id, false);
+                    });
+                  }}
+                >
+                  Decline
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {outgoing.length > 0 ? (
+        <section>
+          <h2 className="mb-2 text-sm uppercase tracking-[0.14em] text-muted">Sent</h2>
+          <ul className="space-y-2">
+            {outgoing.map((card) => (
+              <li key={card.friend_id} className="card flex items-center gap-3 p-3">
+                <Avatar name={card.display_name} username={card.username} url={card.avatar_url} />
+                <p className="flex-1 text-sm">@{card.username}</p>
+                <button
+                  type="button"
+                  className="text-sm text-muted"
+                  onClick={() => {
+                    startTransition(async () => {
+                      await removeFriend(card.friend_id);
+                    });
+                  }}
+                >
+                  Cancel
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <section>
+        <h2 className="mb-2 text-sm uppercase tracking-[0.14em] text-muted">Your people</h2>
+        {accepted.length === 0 ? (
+          <p className="text-sm text-muted">No friends yet. Add the demo accounts from Settings after seeding.</p>
+        ) : (
+          <ul className="space-y-2">
+            {accepted.map((card) => {
+              const hidden = card.visibility === "private" || card.today_percent === null;
+              return (
+                <li key={card.friend_id}>
+                  <Link href={`/friends/${card.username}`} className="card flex items-center gap-3 p-3">
+                    <Avatar name={card.display_name} username={card.username} url={card.avatar_url} size={48} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{personName(card.display_name, card.username)}</p>
+                      <p className="text-sm text-muted">@{card.username}</p>
+                    </div>
+                    <div className="text-right text-sm">
+                      {hidden ? (
+                        <p className="text-muted">Private</p>
+                      ) : (
+                        <>
+                          <p className="tabular-nums">{Math.round(card.today_percent ?? 0)}%</p>
+                          <p className="text-muted">{card.current_streak ?? 0} day streak</p>
+                        </>
+                      )}
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+      {message ? <p className="text-sm text-muted">{message}</p> : null}
+    </div>
+  );
+}

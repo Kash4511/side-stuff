@@ -1,0 +1,413 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { todayISO } from "@/lib/dates";
+import { createClient } from "@/lib/supabase/server";
+import type { AsrMethod, HabitType, Visibility } from "@/lib/types";
+
+async function context() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  return { supabase, user };
+}
+
+function refresh() {
+  revalidatePath("/", "layout");
+}
+
+export async function saveLog(input: {
+  habitId: string;
+  date: string;
+  value: number;
+  skipped: boolean;
+}) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." as const };
+
+  const { error } = await supabase.from("habit_logs").upsert(
+    {
+      habit_id: input.habitId,
+      user_id: user.id,
+      date: input.date,
+      value: Math.max(0, Math.round(input.value)),
+      skipped: input.skipped,
+    },
+    { onConflict: "habit_id,date" },
+  );
+  if (error) return { error: error.message };
+
+  const [{ data: profile }, { data: points }] = await Promise.all([
+    supabase.from("profiles").select("current_streak, longest_streak").eq("id", user.id).single(),
+    supabase
+      .from("points_daily")
+      .select("points, completion_percent")
+      .eq("user_id", user.id)
+      .eq("date", input.date)
+      .maybeSingle(),
+  ]);
+
+  refresh();
+  return {
+    streak: profile?.current_streak ?? 0,
+    longest: profile?.longest_streak ?? 0,
+    points: Number(points?.points ?? 0),
+    percent: Number(points?.completion_percent ?? 0),
+  };
+}
+
+export async function updateProfile(input: {
+  username: string;
+  display_name: string;
+  avatar_url: string;
+  city: string;
+  country: string;
+  asr_method: AsrMethod;
+  visibility: Visibility;
+  streak_threshold: number;
+  timezone: string;
+  exam_date: string;
+  reminder_enabled: boolean;
+  reminder_minutes: number;
+}) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+
+  const username = input.username.trim().toLowerCase();
+  if (!/^[a-z0-9_]{3,20}$/.test(username)) {
+    return { error: "Username must be 3–20 characters: letters, numbers, underscore." };
+  }
+
+  const timezone = input.timezone.trim() || "Asia/Kolkata";
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date());
+  } catch {
+    return { error: "That timezone is not recognized. Try Asia/Kolkata." };
+  }
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      username,
+      display_name: input.display_name.trim() || username,
+      avatar_url: input.avatar_url.trim() || null,
+      city: input.city.trim() || "Hyderabad",
+      country: input.country.trim() || "India",
+      asr_method: input.asr_method,
+      visibility: input.visibility,
+      streak_threshold: Math.min(100, Math.max(1, Math.round(input.streak_threshold))),
+      timezone,
+      exam_date: input.exam_date,
+      reminder_enabled: input.reminder_enabled,
+      reminder_minutes: Math.min(120, Math.max(1, Math.round(input.reminder_minutes))),
+    })
+    .eq("id", user.id);
+
+  if (error) {
+    if (error.code === "23505") return { error: "That username is taken." };
+    return { error: error.message };
+  }
+
+  await supabase.rpc("recompute_user_stats", { p_user: user.id });
+  refresh();
+  return { ok: true as const };
+}
+
+export async function saveHabit(input: {
+  id?: string;
+  name: string;
+  category: string;
+  type: HabitType;
+  target: number | null;
+  planned_time: string | null;
+  visible_to_friends: boolean;
+  skip_on_exam: boolean;
+}) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+
+  const name = input.name.trim();
+  if (!name) return { error: "Give the habit a name." };
+  const target = input.type === "counter" ? Math.max(1, input.target ?? 1) : null;
+  const planned = input.planned_time?.trim() || null;
+
+  if (input.id) {
+    const { error } = await supabase
+      .from("habits")
+      .update({
+        name,
+        category: input.category,
+        type: input.type,
+        target,
+        planned_time: planned,
+        visible_to_friends: input.visible_to_friends,
+        skip_on_exam: input.skip_on_exam,
+      })
+      .eq("id", input.id)
+      .eq("user_id", user.id);
+    if (error) return { error: error.message };
+  } else {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("timezone")
+      .eq("id", user.id)
+      .single();
+    const { data: existing } = await supabase
+      .from("habits")
+      .select("sort_order")
+      .eq("user_id", user.id)
+      .order("sort_order", { ascending: false })
+      .limit(1);
+    const sort = (existing?.[0]?.sort_order ?? 0) + 10;
+    const { error } = await supabase.from("habits").insert({
+      user_id: user.id,
+      name,
+      category: input.category,
+      type: input.type,
+      target,
+      planned_time: planned,
+      visible_to_friends: input.visible_to_friends,
+      skip_on_exam: input.skip_on_exam,
+      sort_order: sort,
+      starts_on: todayISO(profile?.timezone ?? "Asia/Kolkata"),
+    });
+    if (error) return { error: error.message };
+  }
+
+  refresh();
+  return { ok: true as const };
+}
+
+export async function archiveHabit(id: string) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  const { data: profile } = await supabase.from("profiles").select("timezone").eq("id", user.id).single();
+  const { error } = await supabase
+    .from("habits")
+    .update({
+      archived: true,
+      archived_on: todayISO(profile?.timezone ?? "Asia/Kolkata"),
+    })
+    .eq("id", id)
+    .eq("user_id", user.id);
+  if (error) return { error: error.message };
+  refresh();
+  return { ok: true as const };
+}
+
+export async function reorderHabits(orderedIds: string[]) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  const results = await Promise.all(
+    orderedIds.map((id, index) =>
+      supabase.from("habits").update({ sort_order: (index + 1) * 10 }).eq("id", id).eq("user_id", user.id),
+    ),
+  );
+  const failed = results.find((result) => result.error);
+  if (failed?.error) return { error: failed.error.message };
+  refresh();
+  return { ok: true as const };
+}
+
+export async function searchUsers(query: string) {
+  const { supabase, user } = await context();
+  if (!user) return { results: [], error: "Not signed in." };
+  const { data, error } = await supabase.rpc("search_users", { q: query });
+  if (error) return { results: [], error: error.message };
+  return { results: data ?? [] };
+}
+
+export async function sendFriendRequest(addresseeId: string) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  const { error } = await supabase.from("friendships").insert({
+    requester_id: user.id,
+    addressee_id: addresseeId,
+    status: "pending",
+  });
+  if (error) {
+    if (error.code === "23505") return { error: "A request already exists." };
+    return { error: error.message };
+  }
+  refresh();
+  return { ok: true as const };
+}
+
+async function friendshipWith(friendId: string) {
+  const { supabase, user } = await context();
+  if (!user) return { supabase, user, row: null };
+  const { data } = await supabase.from("friendships").select("id, requester_id, addressee_id, status");
+  const row = (data ?? []).find(
+    (item) => item.requester_id === friendId || item.addressee_id === friendId,
+  );
+  return { supabase, user, row: row ?? null };
+}
+
+export async function respondToRequest(friendId: string, accept: boolean) {
+  const { supabase, user, row } = await friendshipWith(friendId);
+  if (!user) return { error: "Not signed in." };
+  if (!row) return { error: "Request not found." };
+
+  if (!accept) {
+    const { error } = await supabase.from("friendships").delete().eq("id", row.id);
+    if (error) return { error: error.message };
+    refresh();
+    return { ok: true as const };
+  }
+
+  if (row.addressee_id !== user.id) return { error: "Only the recipient can accept." };
+  const { error } = await supabase.from("friendships").update({ status: "accepted" }).eq("id", row.id);
+  if (error) return { error: error.message };
+  refresh();
+  return { ok: true as const };
+}
+
+export async function removeFriend(friendId: string) {
+  return respondToRequest(friendId, false);
+}
+
+export async function linkDemoFriends() {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  const { data, error } = await supabase.rpc("link_demo_friends");
+  if (error) return { error: error.message };
+  refresh();
+  return { ok: true as const, linked: data as number };
+}
+
+export async function savePlan(input: {
+  date: string;
+  main_study: string;
+  extra_task: string;
+  notes: string;
+  job_target: number;
+  is_exam_day: boolean;
+  main_done: boolean;
+  extra_done: boolean;
+}) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+
+  const row = {
+    user_id: user.id,
+    date: input.date,
+    main_study: input.main_study.trim(),
+    extra_task: input.extra_task.trim(),
+    notes: input.notes.trim(),
+    job_target: Math.max(0, Math.round(input.job_target)),
+    is_exam_day: input.is_exam_day,
+    main_done: input.main_done,
+    extra_done: input.extra_done,
+  };
+
+  const { data: existing } = await supabase
+    .from("daily_plans")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("date", input.date)
+    .maybeSingle();
+
+  const { error } = existing
+    ? await supabase.from("daily_plans").update(row).eq("id", existing.id)
+    : await supabase.from("daily_plans").insert(row);
+
+  if (error) return { error: error.message };
+  refresh();
+  return { ok: true as const };
+}
+
+export async function assignUnit(unitId: string, date: string) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+
+  const { data: unit } = await supabase.from("study_units").select("*").eq("id", unitId).maybeSingle();
+  if (!unit) return { error: "Unit not found." };
+  if (unit.status === "done") return { error: "That unit is already marked done." };
+
+  const { data: plan } = await supabase
+    .from("daily_plans")
+    .select("*")
+    .eq("user_id", user.id)
+    .eq("date", date)
+    .maybeSingle();
+
+  const focus = plan?.main_study?.trim() ?? "";
+  const free = focus.length === 0 || focus === unit.code;
+  if (!free) {
+    return { error: "That day already has a focus. Clear it first, then drop the unit." };
+  }
+
+  if (unit.scheduled_date && unit.scheduled_date !== date) {
+    const { data: previous } = await supabase
+      .from("daily_plans")
+      .select("id, main_study")
+      .eq("user_id", user.id)
+      .eq("date", unit.scheduled_date)
+      .maybeSingle();
+    if (previous && previous.main_study.trim() === unit.code) {
+      await supabase.from("daily_plans").update({ main_study: "" }).eq("id", previous.id);
+    }
+  }
+
+  const { error: unitError } = await supabase
+    .from("study_units")
+    .update({ status: "scheduled", scheduled_date: date })
+    .eq("id", unitId);
+  if (unitError) return { error: unitError.message };
+
+  if (plan) {
+    const { error } = await supabase.from("daily_plans").update({ main_study: unit.code }).eq("id", plan.id);
+    if (error) return { error: error.message };
+  } else {
+    const { error } = await supabase.from("daily_plans").insert({
+      user_id: user.id,
+      date,
+      main_study: unit.code,
+      extra_task: "",
+      notes: "",
+      job_target: 10,
+      is_exam_day: false,
+    });
+    if (error) return { error: error.message };
+  }
+
+  refresh();
+  return { ok: true as const };
+}
+
+export async function setUnitDone(unitId: string, done: boolean) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+
+  const { data: unit } = await supabase.from("study_units").select("*").eq("id", unitId).maybeSingle();
+  if (!unit) return { error: "Unit not found." };
+
+  const status = done ? "done" : unit.scheduled_date ? "scheduled" : "leftover";
+  const { error } = await supabase.from("study_units").update({ status }).eq("id", unitId);
+  if (error) return { error: error.message };
+
+  if (unit.scheduled_date) {
+    const { data: siblings } = await supabase
+      .from("study_units")
+      .select("status")
+      .eq("user_id", user.id)
+      .eq("scheduled_date", unit.scheduled_date);
+    const allDone = (siblings ?? []).length > 0 && (siblings ?? []).every((item) => item.status === "done");
+    await supabase
+      .from("daily_plans")
+      .update({ main_done: allDone })
+      .eq("user_id", user.id)
+      .eq("date", unit.scheduled_date);
+  }
+
+  refresh();
+  return { ok: true as const };
+}
+
+export async function signOut() {
+  const { supabase } = await context();
+  await supabase.auth.signOut();
+  redirect("/login");
+}

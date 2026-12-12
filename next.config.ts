@@ -1,9 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Personalized pages read the Supabase session on every request.
+  // Cache Components would force a Suspense boundary around all of that.
   turbopack: {
     rules: {
       "*.css": {
