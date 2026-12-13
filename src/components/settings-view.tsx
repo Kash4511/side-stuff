@@ -7,7 +7,7 @@ import { CATEGORIES } from "@/lib/types";
 
 export function SettingsView({ profile, habits }: { profile: Profile; habits: Habit[] }) {
   return (
-    <div className="mx-auto max-w-2xl space-y-8">
+    <div className="space-y-6">
       <header>
         <h1 className="serif text-4xl">Settings</h1>
         <p className="mt-1 text-sm text-muted">City, privacy, habits, and the streak rule.</p>
@@ -19,13 +19,15 @@ export function SettingsView({ profile, habits }: { profile: Profile; habits: Ha
       />
       <section className="card space-y-3 p-4">
         <h2 className="text-lg">Data</h2>
-        <a href="/api/export" className="inline-flex h-11 items-center rounded-full border border-line px-4 text-sm">
-          Export CSV
-        </a>
-        <DemoButton />
-        <form action={signOut}>
-          <button className="h-11 rounded-full px-4 text-sm text-amber">Sign out</button>
-        </form>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <a href="/api/export" className="inline-flex h-12 items-center justify-center rounded-full border border-line px-4 text-sm font-medium">
+            Export CSV
+          </a>
+          <DemoButton />
+          <form action={signOut}>
+            <button className="h-12 w-full rounded-full border border-line px-4 text-sm font-medium text-amber">Sign out</button>
+          </form>
+        </div>
       </section>
     </div>
   );
@@ -147,7 +149,7 @@ function ProfileForm({ profile }: { profile: Profile }) {
           className="h-12 w-28 rounded-2xl border border-line bg-paper px-3"
         />
       </label>
-      <button disabled={pending} className="h-12 rounded-full bg-fill px-6 text-white disabled:opacity-60">
+      <button disabled={pending} className="h-12 w-full rounded-full bg-fill px-6 font-medium text-white disabled:opacity-60 sm:w-auto">
         {pending ? "Saving…" : "Save profile"}
       </button>
       {message ? <p className="text-sm text-muted">{message}</p> : null}
@@ -285,14 +287,14 @@ function HabitForm({ habit, onDone }: { habit?: Habit; onDone: (error?: string) 
         <input type="checkbox" checked={skip} onChange={(event) => setSkip(event.target.checked)} className="h-5 w-5 accent-moss" />
         Skip on exam days
       </label>
-      <div className="flex gap-2">
-        <button disabled={pending} className="h-11 rounded-full bg-fill px-4 text-sm text-white">
+      <div className="grid grid-cols-2 gap-2">
+        <button disabled={pending} className="h-12 rounded-full bg-fill px-4 text-sm font-medium text-white">
           {habit ? "Save habit" : "Add"}
         </button>
         {habit ? (
           <button
             type="button"
-            className="h-11 rounded-full px-4 text-sm text-amber"
+            className="h-12 rounded-full border border-line px-4 text-sm font-medium text-amber"
             onClick={() => {
               startTransition(async () => {
                 const result = await archiveHabit(habit.id);
@@ -316,7 +318,7 @@ function DemoButton() {
       <button
         type="button"
         disabled={pending}
-        className="h-11 rounded-full border border-line px-4 text-sm"
+        className="h-12 w-full rounded-full border border-line px-4 text-sm font-medium"
         onClick={() => {
           startTransition(async () => {
             const result = await linkDemoFriends();

@@ -42,55 +42,58 @@ export function PlanBoard({
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
       <div className="space-y-4">
-        <header className="flex items-center justify-between">
-          <div>
-            <h1 className="serif text-4xl">Plan</h1>
-            <p className="text-sm text-muted">Drag a leftover unit onto a free day, or tap it and then tap the day.</p>
-          </div>
+        <header>
+          <h1 className="serif text-4xl">Plan</h1>
+          <p className="mt-1 text-sm text-muted">Pick a day, then edit its timetable and events. Tap a leftover unit, then tap the day.</p>
         </header>
-        <div className="flex items-center justify-between">
-          <button type="button" className="h-11 rounded-full border border-line px-4" onClick={() => setCursor(addMonths(cursor, -1))}>
-            Prev
-          </button>
-          <p className="serif text-xl">{formatMonth(cursor)} {cursor.slice(0, 4)}</p>
-          <button type="button" className="h-11 rounded-full border border-line px-4" onClick={() => setCursor(addMonths(cursor, 1))}>
-            Next
-          </button>
-        </div>
-        <div className="grid grid-cols-7 gap-1 text-center text-[11px] uppercase tracking-wide text-muted">
-          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label) => (
-            <span key={label}>{label}</span>
-          ))}
-        </div>
-        <div className="grid grid-cols-7 gap-1">
-          {cells.map((cell) => {
-            const focus = planByDate.get(cell.iso)?.main_study;
-            const selectedDay = cell.iso === day;
-            return (
-              <button
-                key={cell.iso}
-                type="button"
-                onClick={() => {
-                  setDay(cell.iso);
-                  if (placing) place(placing, cell.iso);
-                }}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const id = event.dataTransfer.getData("text/plain");
-                  if (id) place(id, cell.iso);
-                }}
-                className={`min-h-16 rounded-xl border p-1 text-left text-xs ${
-                  selectedDay ? "border-moss bg-moss-soft" : "border-line bg-card"
-                } ${cell.inMonth ? "" : "opacity-40"} ${cell.iso === today ? "ring-1 ring-moss" : ""}`}
-              >
-                <span className="tabular-nums">{Number(cell.iso.slice(8))}</span>
-                {focus ? <span className="mt-1 line-clamp-2 block text-[10px] leading-tight text-muted">{focus}</span> : null}
-              </button>
-            );
-          })}
+        <div className="card p-3 sm:p-4">
+          <div className="mb-3 grid grid-cols-[auto_1fr_auto] items-center gap-2">
+            <button type="button" className="h-12 rounded-full border border-line px-4 text-sm font-medium" onClick={() => setCursor(addMonths(cursor, -1))}>
+              Prev
+            </button>
+            <p className="serif text-center text-xl">{formatMonth(cursor)} {cursor.slice(0, 4)}</p>
+            <button type="button" className="h-12 rounded-full border border-line px-4 text-sm font-medium" onClick={() => setCursor(addMonths(cursor, 1))}>
+              Next
+            </button>
+          </div>
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium uppercase tracking-wide text-muted">
+            {["M", "T", "W", "T", "F", "S", "S"].map((label, index) => (
+              <span key={`${label}-${index}`} className="sm:hidden">{label}</span>
+            ))}
+            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label) => (
+              <span key={label} className="hidden sm:block">{label}</span>
+            ))}
+          </div>
+          <div className="mt-1 grid grid-cols-7 gap-1">
+            {cells.map((cell) => {
+              const focus = planByDate.get(cell.iso)?.main_study;
+              const selectedDay = cell.iso === day;
+              return (
+                <button
+                  key={cell.iso}
+                  type="button"
+                  onClick={() => {
+                    setDay(cell.iso);
+                    if (placing) place(placing, cell.iso);
+                  }}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const id = event.dataTransfer.getData("text/plain");
+                    if (id) place(id, cell.iso);
+                  }}
+                  className={`min-h-14 rounded-xl border p-1 text-left text-xs sm:min-h-20 ${
+                    selectedDay ? "border-moss bg-moss-soft" : "border-line bg-paper"
+                  } ${cell.inMonth ? "" : "opacity-40"} ${cell.iso === today ? "ring-2 ring-moss" : ""}`}
+                >
+                  <span className="text-sm font-medium tabular-nums">{Number(cell.iso.slice(8))}</span>
+                  {focus ? <span className="mt-1 line-clamp-2 hidden text-[10px] leading-tight text-muted sm:block">{focus}</span> : null}
+                </button>
+              );
+            })}
+          </div>
         </div>
         <DayTimetable
           key={`${day}:${habits.map((habit) => `${habit.id}:${habit.planned_time}:${habit.friday_time}:${habit.name}:${habit.archived_on}`).join("|")}`}
@@ -119,7 +122,7 @@ export function PlanBoard({
                   draggable
                   onDragStart={(event) => event.dataTransfer.setData("text/plain", unit.id)}
                   onClick={() => setPlacing(unit.id === placing ? null : unit.id)}
-                  className={`w-full rounded-2xl border px-3 py-3 text-left text-sm ${
+                  className={`min-h-14 w-full rounded-2xl border px-3 py-3 text-left text-sm ${
                     placing === unit.id ? "border-moss bg-moss-soft" : "border-line"
                   }`}
                 >
@@ -199,20 +202,20 @@ function DayForm({
         <span className="mb-1 block text-muted">Note</span>
         <textarea value={notes} onChange={(event) => setNotes(event.target.value)} className="min-h-20 w-full rounded-2xl border border-line bg-paper px-3 py-2" />
       </label>
-      <div className="flex flex-wrap items-center gap-4 text-sm">
-        <label>
-          Job target
-          <input type="number" min={0} value={target} onChange={(event) => setTarget(Number(event.target.value))} className="ml-2 h-11 w-20 rounded-xl border border-line bg-paper px-2" />
-        </label>
-        <label className="flex items-center gap-2">
+      <label className="block text-sm">
+        <span className="mb-1 block text-muted">Job target</span>
+        <input type="number" min={0} value={target} onChange={(event) => setTarget(Number(event.target.value))} className="h-12 w-full rounded-2xl border border-line bg-paper px-3 sm:w-28" />
+      </label>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <label className="flex min-h-12 items-center gap-2 rounded-2xl border border-line px-3 text-sm">
           <input type="checkbox" checked={exam} onChange={(event) => setExam(event.target.checked)} className="h-5 w-5 accent-moss" />
           Exam day
         </label>
-        <label className="flex items-center gap-2">
+        <label className="flex min-h-12 items-center gap-2 rounded-2xl border border-line px-3 text-sm">
           <input type="checkbox" checked={mainDone} onChange={(event) => setMainDone(event.target.checked)} className="h-5 w-5 accent-moss" />
           Focus done
         </label>
-        <label className="flex items-center gap-2">
+        <label className="flex min-h-12 items-center gap-2 rounded-2xl border border-line px-3 text-sm">
           <input type="checkbox" checked={extraDone} onChange={(event) => setExtraDone(event.target.checked)} className="h-5 w-5 accent-moss" />
           Extra done
         </label>
@@ -239,8 +242,8 @@ function DayForm({
           ))}
         </ul>
       ) : null}
-      <button disabled={pending} className="h-12 rounded-full bg-fill px-6 text-white">
-        Save day
+      <button disabled={pending} className="h-12 w-full rounded-full bg-fill text-sm font-medium text-white disabled:opacity-60">
+        {pending ? "Saving…" : "Save day"}
       </button>
       {message ? <p className="text-sm text-muted">{message}</p> : null}
     </form>

@@ -46,15 +46,33 @@ export function FriendsView({ cards, username }: { cards: FriendCard[]; username
         <p className="mt-1 text-sm text-muted">Send your link, or paste a friend’s link. Private profiles stay hidden after you connect.</p>
       </header>
 
-      <section className="card space-y-3 p-4">
-        <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Your link</h2>
-        <p className="break-all text-sm">
-          {username ? `/add/${username}` : "Your username appears here after your profile exists."}
-        </p>
-        <div className="flex flex-wrap gap-2">
+      <section className="grid gap-3 sm:grid-cols-2">
+        <div className="card space-y-3 p-4">
+          <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Friend code</h2>
+          <p className="serif text-3xl tracking-wide">{username ? `@${username}` : "—"}</p>
+          <p className="text-sm text-muted">Someone can type this code to add you.</p>
           <button
             type="button"
-            className="h-11 rounded-full bg-fill px-4 text-sm text-white"
+            className="h-12 w-full rounded-full bg-fill text-sm font-medium text-white disabled:opacity-60"
+            disabled={!username}
+            onClick={() => {
+              if (!username) return;
+              navigator.clipboard.writeText(username).then(
+                () => setMessage("Code copied."),
+                () => setMessage(username),
+              );
+            }}
+          >
+            Copy code
+          </button>
+        </div>
+        <div className="card space-y-3 p-4">
+          <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Friend link</h2>
+          <p className="break-all text-sm">{username ? `/add/${username}` : "Your link appears with your profile."}</p>
+          <p className="text-sm text-muted">Opening the link sends you a friend request.</p>
+          <button
+            type="button"
+            className="h-12 w-full rounded-full border border-line text-sm font-medium disabled:opacity-60"
             disabled={!username}
             onClick={() => {
               const link = `${window.location.origin}/add/${username}`;
@@ -67,33 +85,35 @@ export function FriendsView({ cards, username }: { cards: FriendCard[]; username
             Copy link
           </button>
         </div>
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const name = usernameFromLink(linkInput);
-            if (!name) {
-              setMessage("Paste a full friend link, or a username like @aisha.");
-              return;
-            }
-            startTransition(async () => {
-              const result = await addFriendByUsername(name);
-              setMessage(result.error ?? `Request sent to @${name}.`);
-              if (!result.error) setLinkInput("");
-            });
-          }}
-        >
-          <input
-            value={linkInput}
-            onChange={(event) => setLinkInput(event.target.value)}
-            placeholder="Paste a friend link"
-            className="h-12 min-w-48 flex-1 rounded-2xl border border-line bg-paper px-4"
-          />
-          <button disabled={pending} className="h-12 rounded-full border border-line px-4 text-sm">
-            Add
-          </button>
-        </form>
       </section>
+
+      <form
+        className="card space-y-3 p-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const name = usernameFromLink(linkInput);
+          if (!name) {
+            setMessage("Enter a friend code, @username, or paste their link.");
+            return;
+          }
+          startTransition(async () => {
+            const result = await addFriendByUsername(name);
+            setMessage(result.error ?? `Request sent to @${name}.`);
+            if (!result.error) setLinkInput("");
+          });
+        }}
+      >
+        <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Add someone</h2>
+        <input
+          value={linkInput}
+          onChange={(event) => setLinkInput(event.target.value)}
+          placeholder="Code, @username, or link"
+          className="h-12 w-full rounded-2xl border border-line bg-paper px-4"
+        />
+        <button disabled={pending} className="h-12 w-full rounded-full bg-fill text-sm font-medium text-white disabled:opacity-60">
+          {pending ? "Adding…" : "Add friend"}
+        </button>
+      </form>
 
       <label className="block">
         <span className="sr-only">Search users</span>
@@ -124,7 +144,7 @@ export function FriendsView({ cards, username }: { cards: FriendCard[]; username
                   <button
                     type="button"
                     disabled={pending}
-                    className="h-11 rounded-full bg-fill px-4 text-sm text-white"
+                    className="h-12 rounded-full bg-fill px-4 text-sm font-medium text-white"
                     onClick={() => {
                       startTransition(async () => {
                         const result = await sendFriendRequest(person.id);
@@ -151,7 +171,7 @@ export function FriendsView({ cards, username }: { cards: FriendCard[]; username
                 <p className="min-w-0 flex-1 truncate">@{card.username}</p>
                 <button
                   type="button"
-                  className="h-11 rounded-full bg-fill px-4 text-sm text-white"
+                  className="h-12 rounded-full bg-fill px-4 text-sm font-medium text-white"
                   onClick={() => {
                     startTransition(async () => {
                       await respondToRequest(card.friend_id, true);
@@ -162,7 +182,7 @@ export function FriendsView({ cards, username }: { cards: FriendCard[]; username
                 </button>
                 <button
                   type="button"
-                  className="h-11 rounded-full border border-line px-4 text-sm"
+                  className="h-12 rounded-full border border-line px-4 text-sm font-medium"
                   onClick={() => {
                     startTransition(async () => {
                       await respondToRequest(card.friend_id, false);

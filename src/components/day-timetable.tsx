@@ -65,47 +65,55 @@ export function DayTimetable({ day, habits }: { day: string; habits: Habit[] }) 
       </div>
       <ul className="space-y-2">
         {rows.map((row) => (
-          <li key={row.id} className="flex flex-wrap items-center gap-2">
-            <input
-              type="time"
-              value={row.time}
-              onChange={(event) =>
-                setRows((current) => current.map((item) => (item.id === row.id ? { ...item, time: event.target.value } : item)))
-              }
-              className="h-11 rounded-xl border border-line bg-paper px-2"
-            />
-            <input
-              value={row.name}
-              onChange={(event) =>
-                setRows((current) => current.map((item) => (item.id === row.id ? { ...item, name: event.target.value } : item)))
-              }
-              className="h-11 min-w-40 flex-1 rounded-xl border border-line bg-paper px-3"
-            />
-            <span className="text-xs text-muted">{row.oneDay ? "This day" : row.friday ? "Fridays" : "Every day"}</span>
-            <button type="button" disabled={pending} onClick={() => saveRow(row)} className="h-11 rounded-full bg-fill px-4 text-sm text-white">
-              Save
-            </button>
-            {row.oneDay ? (
-              <button
-                type="button"
-                disabled={pending}
-                className="h-11 rounded-full border border-line px-3 text-sm"
-                onClick={() => {
-                  startTransition(async () => {
-                    const result = await removeDayBlock(row.id, day);
-                    setMessage(result.error ?? "Removed from this day.");
-                  });
-                }}
-              >
-                Remove
+          <li key={row.id} className="rounded-2xl border border-line bg-paper p-3">
+            <div className="grid gap-2 sm:grid-cols-[8.5rem_minmax(0,1fr)]">
+              <input
+                type="time"
+                value={row.time}
+                aria-label={`Time for ${row.name}`}
+                onChange={(event) =>
+                  setRows((current) => current.map((item) => (item.id === row.id ? { ...item, time: event.target.value } : item)))
+                }
+                className="h-12 w-full rounded-xl border border-line bg-card px-3"
+              />
+              <input
+                value={row.name}
+                aria-label="Block name"
+                onChange={(event) =>
+                  setRows((current) => current.map((item) => (item.id === row.id ? { ...item, name: event.target.value } : item)))
+                }
+                className="h-12 w-full rounded-xl border border-line bg-card px-3"
+              />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-moss-soft px-3 py-1 text-xs text-moss-strong">
+                {row.oneDay ? "This day only" : row.friday ? "Fridays" : "Every day"}
+              </span>
+              <button type="button" disabled={pending} onClick={() => saveRow(row)} className="h-12 flex-1 rounded-full bg-fill px-4 text-sm font-medium text-white disabled:opacity-60 sm:flex-none">
+                Save
               </button>
-            ) : null}
+              {row.oneDay ? (
+                <button
+                  type="button"
+                  disabled={pending}
+                  className="h-12 flex-1 rounded-full border border-line px-4 text-sm font-medium sm:flex-none"
+                  onClick={() => {
+                    startTransition(async () => {
+                      const result = await removeDayBlock(row.id, day);
+                      setMessage(result.error ?? "Removed from this day.");
+                    });
+                  }}
+                >
+                  Remove
+                </button>
+              ) : null}
+            </div>
           </li>
         ))}
         {rows.length === 0 ? <li className="text-sm text-muted">Nothing scheduled.</li> : null}
       </ul>
       <form
-        className="flex flex-wrap items-end gap-2 border-t border-line pt-3"
+        className="grid gap-2 border-t border-line pt-3 sm:grid-cols-[8.5rem_minmax(0,1fr)]"
         onSubmit={(event) => {
           event.preventDefault();
           setMessage("");
@@ -124,22 +132,20 @@ export function DayTimetable({ day, habits }: { day: string; habits: Habit[] }) 
           });
         }}
       >
-        <label className="text-sm">
-          <span className="mb-1 block text-muted">New block</span>
-          <input type="time" value={draftTime} onChange={(event) => setDraftTime(event.target.value)} className="h-11 rounded-xl border border-line bg-paper px-2" />
-        </label>
+        <p className="text-sm font-medium sm:col-span-2">Add an event</p>
+        <input type="time" value={draftTime} aria-label="New block time" onChange={(event) => setDraftTime(event.target.value)} className="h-12 w-full rounded-xl border border-line bg-paper px-3" />
         <input
           value={draftName}
           onChange={(event) => setDraftName(event.target.value)}
-          placeholder="Name"
-          className="h-11 min-w-40 flex-1 rounded-xl border border-line bg-paper px-3"
+          placeholder="Event name"
+          className="h-12 w-full rounded-xl border border-line bg-paper px-3"
         />
-        <label className="flex h-11 items-center gap-2 text-sm">
+        <label className="flex h-12 items-center gap-2 rounded-xl border border-line px-3 text-sm sm:col-span-2">
           <input type="checkbox" checked={onlyThisDay} onChange={(event) => setOnlyThisDay(event.target.checked)} className="h-5 w-5 accent-moss" />
           Only this day
         </label>
-        <button disabled={pending} className="h-11 rounded-full border border-line px-4 text-sm">
-          Add
+        <button disabled={pending} className="h-12 rounded-full bg-fill text-sm font-medium text-white disabled:opacity-60 sm:col-span-2">
+          {pending ? "Adding…" : "Add to timetable"}
         </button>
       </form>
       {message ? <p className="text-sm text-muted">{message}</p> : null}

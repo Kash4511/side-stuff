@@ -104,7 +104,7 @@ function RoundButton({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="grid h-11 w-11 place-items-center rounded-full border border-line bg-paper text-lg disabled:opacity-40"
+      className="grid h-12 w-12 place-items-center rounded-full border border-line bg-paper text-lg disabled:opacity-40"
     >
       {children}
     </button>

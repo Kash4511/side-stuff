@@ -26,7 +26,7 @@ export function AppShell({
   return (
     <div className="min-h-dvh">
       <header className="sticky top-0 z-20 border-b border-line/80 bg-paper/90 backdrop-blur">
-        <div className="mx-auto flex h-16 w-full max-w-5xl items-center gap-4 px-4">
+        <div className="mx-auto flex h-16 w-full max-w-[1600px] items-center gap-2 px-3 sm:gap-3 sm:px-5">
           <Link href="/" className="serif text-2xl tracking-tight text-ink">
             Streaks
           </Link>
@@ -39,16 +39,21 @@ export function AppShell({
             <ThemeToggle />
             <Link
               href="/settings"
-              aria-label="Settings"
-              className="grid h-11 w-11 place-items-center rounded-full border border-line bg-card"
+              aria-current={pathname.startsWith("/settings") ? "page" : undefined}
+              className={`inline-flex h-12 items-center gap-2 rounded-full border px-3 text-sm font-medium sm:px-4 ${
+                pathname.startsWith("/settings")
+                  ? "border-moss bg-moss-soft text-moss-strong"
+                  : "border-line bg-card text-ink"
+              }`}
             >
               <GearIcon />
+              Settings
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl px-4 pb-28 pt-5 md:pb-16">{children}</main>
+      <main className="mx-auto w-full max-w-[1600px] px-3 pb-28 pt-4 sm:px-5 sm:pt-5 md:pb-16">{children}</main>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-paper/95 backdrop-blur md:hidden">
         <ul className="mx-auto flex max-w-lg justify-between px-2 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1">

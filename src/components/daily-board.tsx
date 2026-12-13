@@ -206,7 +206,7 @@ export function DailyBoard({
             <Link
               key={day}
               href={day === today ? "/" : `/?d=${day}`}
-              className={`min-w-16 rounded-2xl border px-3 py-2 text-center text-sm ${
+              className={`min-h-14 min-w-[4.25rem] rounded-2xl border px-3 py-2 text-center text-sm ${
                 selected ? "border-moss bg-fill text-white" : "border-line bg-card text-ink"
               }`}
             >
