@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Avatar } from "@/components/avatar";
 import { addFriendByUsername, removeFriend, respondToRequest, searchUsers, sendFriendRequest } from "@/lib/actions";
@@ -21,6 +22,7 @@ export function FriendsView({ cards, username }: { cards: FriendCard[]; username
   const [results, setResults] = useState<Result[]>([]);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
 
   const accepted = cards.filter((card) => card.friendship_status === "accepted");
   const incoming = cards.filter((card) => card.friendship_status === "pending" && card.direction === "incoming");
@@ -43,8 +45,62 @@ export function FriendsView({ cards, username }: { cards: FriendCard[]; username
     <div className="space-y-6">
       <header>
         <h1 className="serif text-4xl">Friends</h1>
-        <p className="mt-1 text-sm text-muted">Send your link, or paste a friend’s link. Private profiles stay hidden after you connect.</p>
+        <p className="mt-1 text-sm text-muted">Accept requests here, or share your code and link.</p>
       </header>
+
+      <section className="card space-y-3 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Accept friend requests</h2>
+          <span className="rounded-full bg-moss-soft px-3 py-1 text-sm font-medium text-moss-strong">{incoming.length}</span>
+        </div>
+        {incoming.length === 0 ? (
+          <p className="text-sm text-muted">No requests waiting. When someone adds your code or opens your link, they show up here.</p>
+        ) : (
+          <ul className="space-y-3">
+            {incoming.map((card) => (
+              <li key={card.friend_id} className="rounded-2xl border border-line p-3">
+                <div className="flex items-center gap-3">
+                  <Avatar name={card.display_name} username={card.username} url={card.avatar_url} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{personName(card.display_name, card.username)}</p>
+                    <p className="text-sm text-muted">@{card.username} wants to connect</p>
+                  </div>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={pending}
+                    className="h-12 rounded-full bg-fill text-sm font-medium text-white disabled:opacity-60"
+                    onClick={() => {
+                      startTransition(async () => {
+                        const result = await respondToRequest(card.friend_id, true);
+                        setMessage(result.error ?? `You and @${card.username} are friends.`);
+                        if (!result.error) router.refresh();
+                      });
+                    }}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pending}
+                    className="h-12 rounded-full border border-line text-sm font-medium disabled:opacity-60"
+                    onClick={() => {
+                      startTransition(async () => {
+                        const result = await respondToRequest(card.friend_id, false);
+                        setMessage(result.error ?? `Declined @${card.username}.`);
+                        if (!result.error) router.refresh();
+                      });
+                    }}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section className="grid gap-3 sm:grid-cols-2">
         <div className="card space-y-3 p-4">
@@ -159,42 +215,6 @@ export function FriendsView({ cards, username }: { cards: FriendCard[]; username
             );
           })}
         </ul>
-      ) : null}
-
-      {incoming.length > 0 ? (
-        <section>
-          <h2 className="mb-2 text-sm uppercase tracking-[0.14em] text-muted">Requests</h2>
-          <ul className="space-y-2">
-            {incoming.map((card) => (
-              <li key={card.friend_id} className="card flex items-center gap-3 p-3">
-                <Avatar name={card.display_name} username={card.username} url={card.avatar_url} />
-                <p className="min-w-0 flex-1 truncate">@{card.username}</p>
-                <button
-                  type="button"
-                  className="h-12 rounded-full bg-fill px-4 text-sm font-medium text-white"
-                  onClick={() => {
-                    startTransition(async () => {
-                      await respondToRequest(card.friend_id, true);
-                    });
-                  }}
-                >
-                  Accept
-                </button>
-                <button
-                  type="button"
-                  className="h-12 rounded-full border border-line px-4 text-sm font-medium"
-                  onClick={() => {
-                    startTransition(async () => {
-                      await respondToRequest(card.friend_id, false);
-                    });
-                  }}
-                >
-                  Decline
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
       ) : null}
 
       {outgoing.length > 0 ? (
