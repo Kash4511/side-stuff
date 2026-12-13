@@ -14,7 +14,7 @@ export type Profile = {
   visibility: Visibility;
   streak_threshold: number;
   timezone: string;
-  exam_date: string;
+  exam_date: string | null;
   reminder_enabled: boolean;
   reminder_minutes: number;
   current_streak: number;
@@ -62,6 +62,7 @@ export type DailyPlan = {
   is_exam_day: boolean;
   main_done: boolean;
   extra_done: boolean;
+  border_color?: string;
 };
 
 export type StudyUnit = {

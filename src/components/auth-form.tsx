@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { blankNewAccount } from "@/lib/actions";
 import { safeNext } from "@/lib/paths";
 import { createClient } from "@/lib/supabase/client";
 
@@ -91,10 +92,13 @@ export function SignupForm() {
       setError(signError.message);
       return;
     }
+    document.cookie = "streaks-blank=1; Path=/; Max-Age=86400; SameSite=Lax";
     if (!data.session) {
       setNotice("Check your email to confirm the account, then sign in.");
       return;
     }
+    await blankNewAccount();
+    document.cookie = "streaks-blank=; Path=/; Max-Age=0";
     router.push(next);
     router.refresh();
   }
@@ -102,7 +106,7 @@ export function SignupForm() {
   return (
     <AuthShell
       title="Start a streak."
-      subtitle="Your first day is already laid out."
+      subtitle="Start with a blank plan."
       footer={
         <>
           Already have an account? <Link href="/login" className="text-moss-strong">Sign in</Link>
@@ -120,12 +124,12 @@ export function SignupForm() {
           {pending ? "Creating…" : "Create account"}
         </button>
       </form>
-      <GoogleButton next={next} />
+      <GoogleButton next={next} blank />
     </AuthShell>
   );
 }
 
-function GoogleButton({ next }: { next: string }) {
+function GoogleButton({ next, blank = false }: { next: string; blank?: boolean }) {
   const [error, setError] = useState("");
 
   async function signIn() {
@@ -133,6 +137,9 @@ function GoogleButton({ next }: { next: string }) {
     const supabase = createClient();
     if (next !== "/") {
       document.cookie = `streaks-next=${encodeURIComponent(next)}; Path=/; Max-Age=600; SameSite=Lax`;
+    }
+    if (blank) {
+      document.cookie = "streaks-blank=1; Path=/; Max-Age=86400; SameSite=Lax";
     }
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",

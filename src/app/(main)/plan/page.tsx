@@ -20,5 +20,5 @@ export default async function PlanPage({
   const selected = d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : today;
   const [{ plans, units }, habits] = await Promise.all([loadPlan(user.id), loadOwnHabits(user.id)]);
 
-  return <PlanBoard today={today} selected={selected} plans={plans} units={units} habits={habits} />;
+  return <PlanBoard userId={user.id} today={today} selected={selected} plans={plans} units={units} habits={habits} />;
 }

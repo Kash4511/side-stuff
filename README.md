@@ -41,7 +41,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000), create an account, and you should land on today’s timeline. The signup trigger already inserted the prayer, study, diet, job, and sleep habits, the 12–22 Dec 2026 plan, and the leftover units (IS U2–U5 and OE-II U1–U5).
+Open [http://localhost:3000](http://localhost:3000) and create an account. A new account starts empty. The exam timetable is not copied onto it. Demo accounts from `npm run seed` still get the default day.
 
 ### Check the daily view
 

@@ -1,18 +1,48 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { DayTimetable } from "@/components/day-timetable";
-import { assignUnit, deleteUnit, saveBoxLabel, savePlan, saveUnit, setUnitDone, unscheduleUnit } from "@/lib/actions";
+import { assignUnit, deleteUnit, saveBorderColor, saveBoxLabel, savePlan, saveUnit, setUnitDone, unscheduleUnit } from "@/lib/actions";
 import { addMonths, formatLong, formatMonth, monthGrid } from "@/lib/dates";
 import type { DailyPlan, Habit, StudyUnit } from "@/lib/types";
 
+const YELLOW = "#eab308";
+const RED = "#dc2626";
+
+function borderStorageKey(userId: string) {
+  return `streaks-border:${userId}`;
+}
+
+function readBorders(userId: string) {
+  try {
+    const raw = localStorage.getItem(borderStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(parsed as Record<string, unknown>).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string" && (entry[1] === "" || /^#[0-9a-f]{6}$/.test(entry[1])),
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function hexColor(value: string | undefined) {
+  const color = value?.trim().toLowerCase() ?? "";
+  return /^#[0-9a-f]{6}$/.test(color) ? color : "";
+}
+
 export function PlanBoard({
+  userId,
   today,
   selected,
   plans,
   units,
   habits,
 }: {
+  userId: string;
   today: string;
   selected: string;
   plans: DailyPlan[];
@@ -24,6 +54,12 @@ export function PlanBoard({
   const [placing, setPlacing] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
+  const [painted, setPainted] = useState<Record<string, string>>({});
+  const [localBorders, setLocalBorders] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setLocalBorders(readBorders(userId));
+  }, [userId]);
 
   const planByDate = new Map(plans.map((plan) => [plan.date, plan]));
   const cells = monthGrid(cursor);
@@ -46,6 +82,34 @@ export function PlanBoard({
   const leftovers = units.filter((unit) => unit.status === "leftover");
   const dayUnits = units.filter((unit) => unit.scheduled_date === day);
   const done = units.filter((unit) => unit.status === "done" && unit.scheduled_date !== day);
+
+  function dayColor(iso: string) {
+    if (Object.prototype.hasOwnProperty.call(painted, iso)) return hexColor(painted[iso]);
+    const stored = planByDate.get(iso)?.border_color;
+    if (typeof stored === "string") return hexColor(stored);
+    return hexColor(localBorders[iso]);
+  }
+
+  function paint(color: string) {
+    setPainted((current) => ({ ...current, [day]: color }));
+    setMessage("");
+    startTransition(async () => {
+      const result = await saveBorderColor(day, color);
+      if (!result.error) return;
+      if (/border_color/i.test(result.error)) {
+        const next = { ...localBorders, [day]: color };
+        setLocalBorders(next);
+        localStorage.setItem(borderStorageKey(userId), JSON.stringify(next));
+        return;
+      }
+      setPainted((current) => {
+        const next = { ...current };
+        delete next[day];
+        return next;
+      });
+      setMessage(result.error ?? "Could not save the border.");
+    });
+  }
 
   function shownLabel(iso: string) {
     const saved = planByDate.get(iso)?.main_study?.trim() ?? "";
@@ -77,7 +141,7 @@ export function PlanBoard({
         <header>
           <h1 className="serif text-4xl">Plan</h1>
           <p className="mt-1 text-sm text-muted">
-            Pick a day and rewrite the text in its box. Rename a unit, add your own, or move one onto another day.
+            Pick a day, rewrite its box, and color the border. Tasks still to place are on the right.
           </p>
         </header>
         <div className="card p-3 sm:p-4">
@@ -102,6 +166,7 @@ export function PlanBoard({
             {cells.map((cell) => {
               const label = shownLabel(cell.iso);
               const selectedDay = cell.iso === day;
+              const color = dayColor(cell.iso);
               return (
                 <button
                   key={cell.iso}
@@ -116,9 +181,10 @@ export function PlanBoard({
                     place(id, cell.iso);
                   }}
                   title={label || undefined}
-                  className={`min-h-[4.5rem] overflow-hidden rounded-xl border p-1 text-left sm:min-h-24 ${
-                    selectedDay ? "border-moss bg-moss-soft" : "border-line bg-paper"
-                  } ${cell.inMonth ? "" : "opacity-40"} ${cell.iso === today ? "ring-2 ring-moss" : ""}`}
+                  style={color ? { borderColor: color } : undefined}
+                  className={`min-h-[4.5rem] overflow-hidden rounded-xl border-2 p-1 text-left sm:min-h-24 ${
+                    color ? "" : selectedDay ? "border-moss" : "border-line"
+                  } ${selectedDay ? "bg-moss-soft" : "bg-paper"} ${cell.inMonth ? "" : "opacity-40"} ${cell.iso === today ? "ring-2 ring-moss" : ""}`}
                 >
                   <span className="text-sm font-medium tabular-nums">{Number(cell.iso.slice(8))}</span>
                   {label ? (
@@ -131,9 +197,10 @@ export function PlanBoard({
             })}
           </div>
           <BoxEditor day={day} text={activeText} saved={savedBox} onText={setBoxText} onMessage={setMessage} />
+          <BorderPicker color={dayColor(day)} onPick={paint} />
         </div>
         <section className="card space-y-3 p-4">
-          <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Units on {formatLong(day)}</h2>
+          <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Tasks on {formatLong(day)}</h2>
           {dayUnits.length > 0 ? (
             <ul className="space-y-2">
               {dayUnits.map((unit) => (
@@ -168,7 +235,7 @@ export function PlanBoard({
 
       <aside className="space-y-4">
         <section className="card space-y-3 p-4">
-          <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Leftover units</h2>
+          <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Tasks left</h2>
           {placing ? <p className="text-sm text-moss">Tap a day to place it.</p> : null}
           <ul className="space-y-2">
             {leftovers.map((unit) => (
@@ -177,8 +244,8 @@ export function PlanBoard({
               </li>
             ))}
           </ul>
-          {leftovers.length === 0 ? <p className="text-sm text-muted">Nothing waiting.</p> : null}
-          <NewUnit submitLabel="Add a unit" />
+          {leftovers.length === 0 ? <p className="text-sm text-muted">No tasks left.</p> : null}
+          <NewUnit submitLabel="Add a task" placeholder="Task name" addedLabel="Task added." />
         </section>
         {done.length > 0 ? (
           <section className="card space-y-3 p-4">
@@ -193,6 +260,56 @@ export function PlanBoard({
           </section>
         ) : null}
       </aside>
+    </div>
+  );
+}
+
+function BorderPicker({ color, onPick }: { color: string; onPick: (color: string) => void }) {
+  const custom = color !== YELLOW && color !== RED && color ? color : "#3b82f6";
+  const customOn = Boolean(color) && color !== YELLOW && color !== RED;
+
+  return (
+    <div className="mt-3">
+      <p className="mb-2 text-sm text-muted">Border</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          aria-pressed={color === ""}
+          onClick={() => onPick("")}
+          className={`h-12 rounded-full border px-4 text-sm font-medium ${color === "" ? "border-ink" : "border-line"}`}
+        >
+          None
+        </button>
+        {[
+          { name: "Yellow", value: YELLOW },
+          { name: "Red", value: RED },
+        ].map((swatch) => (
+          <button
+            key={swatch.value}
+            type="button"
+            aria-pressed={color === swatch.value}
+            aria-label={`${swatch.name} priority border`}
+            onClick={() => onPick(swatch.value)}
+            className={`flex h-12 items-center gap-2 rounded-full border px-3 text-sm font-medium ${color === swatch.value ? "border-ink" : "border-line"}`}
+          >
+            <span className="h-5 w-5 rounded-full" style={{ backgroundColor: swatch.value }} />
+            {swatch.name}
+          </button>
+        ))}
+        <label
+          className={`flex h-12 items-center gap-2 rounded-full border px-3 text-sm ${customOn ? "border-ink" : "border-line"}`}
+        >
+          Custom
+          <input
+            type="color"
+            value={customOn ? color : custom}
+            aria-label="Custom border color"
+            onChange={(event) => onPick(event.target.value.toLowerCase())}
+            className="h-8 w-10 cursor-pointer border-0 bg-transparent p-0"
+          />
+        </label>
+      </div>
+      <p className="mt-2 text-xs text-muted">Yellow and red mark a priority day, such as an exam. Custom is any other color.</p>
     </div>
   );
 }
@@ -243,7 +360,7 @@ function BoxEditor({
               event.currentTarget.blur();
             }
           }}
-          placeholder="IRS unit 3"
+          placeholder="Task for this day"
           aria-label={`Box label for ${formatLong(day)}`}
           className="h-12 w-full rounded-2xl border border-line bg-paper px-3"
         />
@@ -301,7 +418,7 @@ function UnitCard({
     setNote("");
     startTransition(async () => {
       const result = await saveUnit({ id: unit.id, code: name, title: subject });
-      setNote(result.error ?? "Unit saved.");
+      setNote(result.error ?? "Saved.");
     });
   }
 
@@ -310,14 +427,14 @@ function UnitCard({
       <div className="grid gap-2">
         <input
           value={code}
-          aria-label="Unit name"
+          aria-label="Task name"
           onChange={(event) => setCode(event.target.value)}
           onBlur={() => save(code, title)}
           className="h-12 w-full rounded-xl border border-line bg-paper px-3 text-sm"
         />
         <input
           value={title}
-          aria-label="Unit subject"
+          aria-label="Task subject"
           placeholder="Subject"
           onChange={(event) => setTitle(event.target.value)}
           onBlur={() => save(code, title)}
@@ -379,7 +496,7 @@ function UnitCard({
             setNote("");
             startTransition(async () => {
               const result = await deleteUnit(unit.id);
-              setNote(result.error ?? "Unit deleted.");
+              setNote(result.error ?? "Deleted.");
             });
           }}
         >
@@ -391,7 +508,17 @@ function UnitCard({
   );
 }
 
-function NewUnit({ date, submitLabel }: { date?: string; submitLabel: string }) {
+function NewUnit({
+  date,
+  submitLabel,
+  placeholder = "Task name",
+  addedLabel = "Task added.",
+}: {
+  date?: string;
+  submitLabel: string;
+  placeholder?: string;
+  addedLabel?: string;
+}) {
   const [code, setCode] = useState("");
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
@@ -409,7 +536,7 @@ function NewUnit({ date, submitLabel }: { date?: string; submitLabel: string }) 
           else {
             setCode("");
             setTitle("");
-            setNote(date ? "Added to this day." : "Unit added.");
+            setNote(date ? "Added to this day." : addedLabel);
           }
         });
       }}
@@ -417,15 +544,15 @@ function NewUnit({ date, submitLabel }: { date?: string; submitLabel: string }) 
       <input
         value={code}
         onChange={(event) => setCode(event.target.value)}
-        placeholder="Unit name, like IRS unit 3"
-        aria-label="New unit name"
+        placeholder={placeholder}
+        aria-label="New task name"
         className="h-12 w-full rounded-xl border border-line bg-paper px-3 text-sm"
       />
       <input
         value={title}
         onChange={(event) => setTitle(event.target.value)}
         placeholder="Subject (optional)"
-        aria-label="New unit subject"
+        aria-label="New task subject"
         className="h-12 w-full rounded-xl border border-line bg-paper px-3 text-sm"
       />
       <button disabled={pending} className="h-12 rounded-full bg-fill text-sm font-medium text-white disabled:opacity-60">

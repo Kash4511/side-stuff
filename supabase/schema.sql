@@ -29,7 +29,7 @@ create table if not exists public.profiles (
   visibility text not null default 'friends',
   streak_threshold int not null default 70,
   timezone text not null default 'Asia/Kolkata',
-  exam_date date not null default '2026-12-22',
+  exam_date date,
   reminder_enabled boolean not null default false,
   reminder_minutes int not null default 10,
   current_streak int not null default 0,
@@ -127,8 +127,10 @@ create table if not exists public.daily_plans (
   is_exam_day boolean not null default false,
   main_done boolean not null default false,
   extra_done boolean not null default false,
+  border_color text not null default '',
   unique (user_id, date),
-  constraint daily_plans_job_target check (job_target >= 0)
+  constraint daily_plans_job_target check (job_target >= 0),
+  constraint daily_plans_border_color check (border_color = '' or border_color ~ '^#[0-9a-f]{6}$')
 );
 
 create table if not exists public.study_units (
@@ -397,8 +399,26 @@ begin
 end;
 $$;
 
+-- Existing projects keep their tables. These lines add the later columns.
+alter table public.profiles alter column exam_date drop not null;
+alter table public.profiles alter column exam_date set default null;
+
+alter table public.daily_plans add column if not exists border_color text not null default '';
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'daily_plans_border_color'
+  ) then
+    alter table public.daily_plans
+      add constraint daily_plans_border_color
+      check (border_color = '' or border_color ~ '^#[0-9a-f]{6}$');
+  end if;
+end $$;
+
 -- ---------------------------------------------------------------------------
--- New account: profile, default day, exam plan, leftover units.
+-- New account: an empty profile. The personal exam timetable is not copied.
+-- Demo accounts still receive the default day so the seed script can fill history.
 -- ---------------------------------------------------------------------------
 
 create or replace function public.provision_user(p_id uuid)
@@ -414,6 +434,7 @@ declare
   suffix int := 0;
   display text;
   v_today date := (now() at time zone 'Asia/Kolkata')::date;
+  v_demo boolean := false;
 begin
   select * into rec from auth.users where id = p_id;
   if not found then
@@ -447,13 +468,20 @@ begin
     candidate
   );
 
-  insert into public.profiles (id, username, display_name)
-  values (rec.id, candidate, display);
+  v_demo := coalesce(rec.email, '') in (
+    'aisha@example.com',
+    'omar@example.com',
+    'zayd@example.com',
+    'maryam@example.com'
+  );
+
+  insert into public.profiles (id, username, display_name, exam_date)
+  values (rec.id, candidate, display, case when v_demo then date '2026-12-22' else null end);
 
   perform set_config('app.skip_recompute', 'on', true);
 
-  -- starts_on is six days back so the "edit the last 7 days" window has
-  -- the routine available immediately. User-added habits start today.
+  -- Demo history needs the default day. Everyone else starts with an empty timetable.
+  if v_demo then
   insert into public.habits (
     user_id, name, category, type, target, planned_time, sort_order,
     visible_to_friends, starts_on, skip_on_exam, prayer_key, friday_label, friday_time
@@ -475,43 +503,7 @@ begin
     (rec.id, 'Isha', 'Prayer', 'checkbox', null, '19:00', 140, true, v_today - 6, false, 'Isha', null, null),
     (rec.id, 'Study session 3: active recall or lab practice', 'Study', 'checkbox', null, '19:30', 150, true, v_today - 6, false, null, null, null),
     (rec.id, 'Sleep on time (latest 12:00 am)', 'Sleep', 'checkbox', null, '23:30', 160, true, v_today - 6, false, null, null, null);
-
-  insert into public.daily_plans (
-    user_id, date, main_study, extra_task, notes, job_target, is_exam_day
-  ) values
-    (rec.id, '2026-12-12', 'IRS U1 + U2', '', 'Two-unit day', 10, false),
-    (rec.id, '2026-12-13', 'IRS U3 + U4', '', 'Two-unit day', 10, false),
-    (rec.id, '2026-12-14', 'IRS U5', 'Web Tech lab practice (1 hr)', '', 10, false),
-    (rec.id, '2026-12-15', 'DIS U1', 'Web Tech lab revision', '', 10, false),
-    (rec.id, '2026-12-16', 'DIS U2 (evening)', 'Web Tech Lab External', 'Exam day: skip study session 1', 5, true),
-    (rec.id, '2026-12-17', 'DIS U3', 'DIS lab prep', '', 10, false),
-    (rec.id, '2026-12-18', 'DIS U4', 'DIS lab revision (1 hr)', 'Friday: Jumu''ah, Zuhr at the masjid, shift lunch and nap', 10, false),
-    (rec.id, '2026-12-19', 'Light revision', 'DIS Lab External', 'Exam day', 5, true),
-    (rec.id, '2026-12-20', 'DIS U5', '', '', 10, false),
-    (rec.id, '2026-12-21', 'IS U1', '', 'Sleep early, finals start tomorrow', 10, false),
-    (rec.id, '2026-12-22', 'Finals begin', '', '', 5, false);
-
-  insert into public.study_units (user_id, code, title, status, scheduled_date, sort_order) values
-    (rec.id, 'IRS U1', 'Information Retrieval Systems', 'scheduled', '2026-12-12', 10),
-    (rec.id, 'IRS U2', 'Information Retrieval Systems', 'scheduled', '2026-12-12', 20),
-    (rec.id, 'IRS U3', 'Information Retrieval Systems', 'scheduled', '2026-12-13', 30),
-    (rec.id, 'IRS U4', 'Information Retrieval Systems', 'scheduled', '2026-12-13', 40),
-    (rec.id, 'IRS U5', 'Information Retrieval Systems', 'scheduled', '2026-12-14', 50),
-    (rec.id, 'DIS U1', 'Data Intensive Systems', 'scheduled', '2026-12-15', 60),
-    (rec.id, 'DIS U2', 'Data Intensive Systems', 'scheduled', '2026-12-16', 70),
-    (rec.id, 'DIS U3', 'Data Intensive Systems', 'scheduled', '2026-12-17', 80),
-    (rec.id, 'DIS U4', 'Data Intensive Systems', 'scheduled', '2026-12-18', 90),
-    (rec.id, 'DIS U5', 'Data Intensive Systems', 'scheduled', '2026-12-20', 100),
-    (rec.id, 'IS U1', 'Information Security', 'scheduled', '2026-12-21', 110),
-    (rec.id, 'IS U2', 'Information Security', 'leftover', null, 120),
-    (rec.id, 'IS U3', 'Information Security', 'leftover', null, 130),
-    (rec.id, 'IS U4', 'Information Security', 'leftover', null, 140),
-    (rec.id, 'IS U5', 'Information Security', 'leftover', null, 150),
-    (rec.id, 'OE-II U1', 'Open Elective II', 'leftover', null, 160),
-    (rec.id, 'OE-II U2', 'Open Elective II', 'leftover', null, 170),
-    (rec.id, 'OE-II U3', 'Open Elective II', 'leftover', null, 180),
-    (rec.id, 'OE-II U4', 'Open Elective II', 'leftover', null, 190),
-    (rec.id, 'OE-II U5', 'Open Elective II', 'leftover', null, 200);
+  end if;
 
   perform set_config('app.skip_recompute', 'off', true);
   perform public.recompute_user_stats(rec.id);

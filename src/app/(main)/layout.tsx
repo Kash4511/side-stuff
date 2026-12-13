@@ -19,7 +19,7 @@ export default async function MainLayout({ children }: { children: React.ReactNo
         <h1 className="serif text-3xl">Profile was not created.</h1>
         <p className="mt-3 text-muted">
           Run <code>supabase/schema.sql</code> in the Supabase SQL editor, then refresh this page.
-          The script builds your profile and the default day.
+          The script builds your profile.
         </p>
       </main>
     );

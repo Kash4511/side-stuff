@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { blankFreshAccount } from "@/lib/blank-account";
 import { safeNext } from "@/lib/paths";
 import { supabasePublicEnv } from "@/lib/supabase/env";
 
@@ -35,7 +36,16 @@ export async function GET(request: NextRequest) {
       },
     });
     const { error } = await supabase.auth.exchangeCodeForSession(code);
-    if (!error) return success;
+    if (!error) {
+      if (request.cookies.get("streaks-blank")?.value === "1") {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (user) await blankFreshAccount(supabase, user.id);
+        success.cookies.set("streaks-blank", "", { path: "/", maxAge: 0 });
+      }
+      return success;
+    }
   }
 
   return NextResponse.redirect(new URL("/login?error=auth", url.origin));

@@ -174,9 +174,11 @@ export function DailyBoard({
     <div className="space-y-4">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <p className="text-sm text-moss">{finalsLabel(today, profile.exam_date)}</p>
+          {profile.exam_date ? <p className="text-sm text-moss">{finalsLabel(today, profile.exam_date)}</p> : null}
           <h1 className="serif mt-1 text-4xl tracking-tight">{viewingToday ? "Today" : formatPretty(date)}</h1>
-          {isFriday(date) ? <p className="mt-1 text-sm text-muted">Jumu&apos;ah. Zuhr, lunch, and nap are shifted.</p> : null}
+          {isFriday(date) && habits.some((habit) => habit.friday_time || habit.friday_label) ? (
+            <p className="mt-1 text-sm text-muted">Jumu&apos;ah. Zuhr, lunch, and nap are shifted.</p>
+          ) : null}
         </div>
         <div className="text-right">
           <p className="text-sm text-muted">{streak > 0 ? `${streak} day streak` : "No streak yet"}</p>
@@ -217,6 +219,15 @@ export function DailyBoard({
         })}
       </div>
 
+      {items.length === 0 ? (
+        <p className="text-sm text-muted">
+          Nothing on this day yet.{" "}
+          <Link href="/settings" className="text-moss-strong">
+            Add a habit in Settings
+          </Link>
+          .
+        </p>
+      ) : null}
       <ol className="space-y-2">
         {items.map((item, index) => {
           const showNow = index === nowIndex;

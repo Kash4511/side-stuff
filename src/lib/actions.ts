@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { blankFreshAccount } from "@/lib/blank-account";
 import { addDays, isFriday, todayISO } from "@/lib/dates";
 import { normalizeTime } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -100,7 +102,7 @@ export async function updateProfile(input: {
       visibility: input.visibility,
       streak_threshold: Math.min(100, Math.max(1, Math.round(input.streak_threshold))),
       timezone,
-      exam_date: input.exam_date,
+      exam_date: /^\d{4}-\d{2}-\d{2}$/.test(input.exam_date) ? input.exam_date : null,
       reminder_enabled: input.reminder_enabled,
       reminder_minutes: Math.min(120, Math.max(1, Math.round(input.reminder_minutes))),
     })
@@ -474,7 +476,41 @@ async function syncDayDone(supabase: Awaited<ReturnType<typeof createClient>>, u
 }
 
 function unitNameError(error: { code?: string; message: string }) {
-  return error.code === "23505" ? "You already have a unit with that name." : error.message;
+  return error.code === "23505" ? "You already have a task with that name." : error.message;
+}
+
+function borderHex(color: string) {
+  const value = color.trim().toLowerCase();
+  if (!value) return "";
+  return /^#[0-9a-f]{6}$/.test(value) ? value : null;
+}
+
+export async function saveBorderColor(date: string, color: string) {
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: "Pick a day first." };
+  const border = borderHex(color);
+  if (border === null) return { error: "Pick a color." };
+
+  const { data: plan } = await supabase.from("daily_plans").select("id").eq("user_id", user.id).eq("date", date).maybeSingle();
+  if (plan) {
+    const { error } = await supabase.from("daily_plans").update({ border_color: border }).eq("id", plan.id);
+    if (error) return { error: error.message };
+  } else {
+    const { error } = await supabase.from("daily_plans").insert({
+      user_id: user.id,
+      date,
+      main_study: "",
+      extra_task: "",
+      notes: "",
+      job_target: 10,
+      is_exam_day: false,
+      border_color: border,
+    });
+    if (error) return { error: error.message };
+  }
+  refresh();
+  return { ok: true as const };
 }
 
 export async function saveBoxLabel(date: string, mainStudy: string) {
@@ -494,7 +530,7 @@ export async function saveUnit(input: { id?: string; code: string; title: string
   if (!user) return { error: "Not signed in." };
   const code = input.code.trim();
   const title = input.title.trim();
-  if (!code) return { error: "Give the unit a name." };
+  if (!code) return { error: "Give it a name." };
   if (code.length > 80) return { error: "Keep the name under 80 characters." };
   if (title.length > 120) return { error: "Keep the subject under 120 characters." };
 
@@ -679,6 +715,17 @@ export async function setUnitDone(unitId: string, done: boolean) {
 
   if (unit.scheduled_date) await syncDayDone(supabase, user.id, unit.scheduled_date);
 
+  refresh();
+  return { ok: true as const };
+}
+
+export async function blankNewAccount() {
+  const jar = await cookies();
+  if (jar.get("streaks-blank")?.value !== "1") return { ok: true as const };
+  const { supabase, user } = await context();
+  if (!user) return { error: "Not signed in." };
+  await blankFreshAccount(supabase, user.id);
+  jar.set("streaks-blank", "", { path: "/", maxAge: 0 });
   refresh();
   return { ok: true as const };
 }

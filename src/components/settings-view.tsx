@@ -44,7 +44,7 @@ function ProfileForm({ profile }: { profile: Profile }) {
     visibility: profile.visibility,
     streak_threshold: profile.streak_threshold,
     timezone: profile.timezone,
-    exam_date: profile.exam_date,
+    exam_date: profile.exam_date ?? "",
     reminder_enabled: profile.reminder_enabled,
     reminder_minutes: profile.reminder_minutes,
   });
