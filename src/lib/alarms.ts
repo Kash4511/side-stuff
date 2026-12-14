@@ -110,17 +110,14 @@ export function scheduleAlarms(input: {
 
 const ADHAN_URL =
   "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b0/Beautiful_adhan.ogg/Beautiful_adhan.ogg.mp3";
-const RING_URL =
-  "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/bd/Nokia_tune.ogg/Nokia_tune.ogg.mp3";
 // Opening takbirs only: the voice starts just after 0.5s and the phrase ends in the pause before 32s.
 const ADHAN_START = 0.55;
 const ADHAN_END = 30.45;
 
 let audio: AudioContext | null = null;
 let loop = 0;
-let live: OscillatorNode[] = [];
+let live: AudioScheduledSourceNode[] = [];
 let adhan: HTMLAudioElement | null = null;
-let ringtone: HTMLAudioElement | null = null;
 let playToken = 0;
 let clipTimer = 0;
 
@@ -139,11 +136,6 @@ function media(url: string, current: HTMLAudioElement | null) {
 function adhanAudio() {
   adhan = media(ADHAN_URL, adhan);
   return adhan;
-}
-
-function ringAudio() {
-  ringtone = media(RING_URL, ringtone);
-  return ringtone;
 }
 
 function prime(clip: HTMLAudioElement) {
@@ -167,7 +159,6 @@ export function unlockAlarmSound() {
   const ctx = context();
   if (ctx.state === "suspended") void ctx.resume();
   prime(adhanAudio());
-  prime(ringAudio());
 }
 
 function release(clip: HTMLAudioElement | null) {
@@ -192,7 +183,6 @@ export function stopAlarmSound() {
   }
   live = [];
   release(adhan);
-  release(ringtone);
 }
 
 function tone(ctx: AudioContext, when: number, frequency: number, duration: number, type: OscillatorType) {
@@ -217,10 +207,56 @@ function phrase(ctx: AudioContext, kind: AlarmKind) {
     notes.forEach((frequency, index) => tone(ctx, now + index * 0.42, frequency, 0.38, "sine"));
     return;
   }
-  tone(ctx, now, 440, 0.4, "sine");
-  tone(ctx, now, 480, 0.4, "sine");
-  tone(ctx, now + 0.6, 440, 0.4, "sine");
-  tone(ctx, now + 0.6, 480, 0.4, "sine");
+  marimbaPhrase(ctx, now);
+}
+
+function marimba(ctx: AudioContext, when: number, frequency: number) {
+  const partials = [
+    { ratio: 1, gain: 0.2, decay: 0.48 },
+    { ratio: 4, gain: 0.07, decay: 0.16 },
+    { ratio: 9.3, gain: 0.025, decay: 0.07 },
+  ];
+  for (const partial of partials) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    const peak = frequency * partial.ratio;
+    osc.frequency.setValueAtTime(peak * 1.012, when);
+    osc.frequency.exponentialRampToValueAtTime(peak, when + 0.03);
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.exponentialRampToValueAtTime(partial.gain, when + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + partial.decay);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(when);
+    osc.stop(when + partial.decay + 0.02);
+    live.push(osc);
+  }
+
+  const length = Math.floor(ctx.sampleRate * 0.025);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+  const noise = ctx.createBufferSource();
+  noise.buffer = buffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "highpass";
+  filter.frequency.setValueAtTime(1600, when);
+  const click = ctx.createGain();
+  click.gain.setValueAtTime(0.14, when);
+  click.gain.exponentialRampToValueAtTime(0.0001, when + 0.025);
+  noise.connect(filter);
+  filter.connect(click);
+  click.connect(ctx.destination);
+  noise.start(when);
+  noise.stop(when + 0.03);
+  live.push(noise);
+}
+
+function marimbaPhrase(ctx: AudioContext, now: number) {
+  const notes = [880, 1174.66, 1567.98, 1174.66, 880, 698.46, 880, 1174.66];
+  const times = [0, 0.16, 0.32, 0.48, 0.72, 0.88, 1.08, 1.28];
+  notes.forEach((frequency, index) => marimba(ctx, now + times[index], frequency));
 }
 
 function playTone(kind: AlarmKind) {
@@ -230,10 +266,10 @@ function playTone(kind: AlarmKind) {
   const once = () => {
     phrase(ctx, kind);
     played += 1;
-    if (played >= (kind === "salah" ? 6 : 12)) stopAlarmSound();
+    if (played >= 6) stopAlarmSound();
   };
   once();
-  loop = window.setInterval(once, kind === "salah" ? 4200 : 2600);
+  loop = window.setInterval(once, kind === "salah" ? 4200 : 3200);
 }
 
 function rejected(error: unknown) {
@@ -316,13 +352,13 @@ function playFile(clip: HTMLAudioElement, token: number, start: number, end: num
 
 export function playAlarm(kind: AlarmKind) {
   stopAlarmSound();
+  if (kind === "study") {
+    playTone("study");
+    return;
+  }
   const token = playToken;
-  const clip = kind === "study" ? ringAudio() : adhanAudio();
-  const start = kind === "study" ? 0 : ADHAN_START;
-  const end = kind === "study" ? null : ADHAN_END;
-  const times = kind === "study" ? 4 : 1;
-  void playFile(clip, token, start, end, times).catch((error: unknown) => {
+  void playFile(adhanAudio(), token, ADHAN_START, ADHAN_END, 1).catch((error: unknown) => {
     if (token !== playToken || rejected(error)) return;
-    playTone(kind);
+    playTone("salah");
   });
 }
