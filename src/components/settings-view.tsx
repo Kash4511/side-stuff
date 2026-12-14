@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { archiveHabit, linkDemoFriends, reorderHabits, saveHabit, signOut, updateProfile } from "@/lib/actions";
+import { autoKind, playAlarm, readAlarmModes, stopAlarmSound, unlockAlarmSound, writeAlarmMode, type AlarmMode } from "@/lib/alarms";
 import type { AsrMethod, Habit, HabitType, Profile, Visibility } from "@/lib/types";
 import { CATEGORIES } from "@/lib/types";
 
@@ -13,6 +14,7 @@ export function SettingsView({ profile, habits }: { profile: Profile; habits: Ha
         <p className="mt-1 text-sm text-muted">City, privacy, habits, and the streak rule.</p>
       </header>
       <ProfileForm profile={profile} />
+      <AlarmModes profile={profile} habits={habits} />
       <HabitEditor
         key={habits.map((habit) => `${habit.id}:${habit.sort_order}:${habit.name}:${habit.visible_to_friends}`).join("|")}
         habits={habits}
@@ -136,10 +138,13 @@ function ProfileForm({ profile }: { profile: Profile }) {
             set("reminder_enabled", event.target.checked);
           }}
         />
-        Remind me before prayer times while the app is open
+        Alarm for salah and study, including while another app is in front
       </label>
+      <p className="text-sm text-muted">
+        Salah uses an adhan tone and study uses a ringtone. Leave this site open in the browser so the alarm can reach you in another app.
+      </p>
       <label className="block text-sm">
-        <span className="mb-1 block text-muted">Minutes before</span>
+        <span className="mb-1 block text-muted">Snooze for (minutes)</span>
         <input
           type="number"
           min={1}
@@ -154,6 +159,76 @@ function ProfileForm({ profile }: { profile: Profile }) {
       </button>
       {message ? <p className="text-sm text-muted">{message}</p> : null}
     </form>
+  );
+}
+
+function AlarmModes({ profile, habits }: { profile: Profile; habits: Habit[] }) {
+  const [modes, setModes] = useState<Record<string, AlarmMode>>({});
+  useEffect(() => {
+    setModes(readAlarmModes(profile.id));
+  }, [profile.id]);
+
+  const timed = habits.filter((habit) => habit.planned_time || habit.friday_time || habit.prayer_key);
+
+  return (
+    <section className="card space-y-3 p-4">
+      <h2 className="text-lg">Salah or study</h2>
+      <p className="text-sm text-muted">
+        Auto detects prayer and study. Pick Salah or Study yourself when you want a different alarm.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            unlockAlarmSound();
+            playAlarm("salah");
+          }}
+          className="h-12 rounded-full border border-line px-4 text-sm font-medium"
+        >
+          Play salah
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            unlockAlarmSound();
+            playAlarm("study");
+          }}
+          className="h-12 rounded-full border border-line px-4 text-sm font-medium"
+        >
+          Play study
+        </button>
+        <button type="button" onClick={stopAlarmSound} className="h-12 rounded-full border border-line px-4 text-sm font-medium">
+          Stop
+        </button>
+      </div>
+      <ul className="space-y-2">
+        {timed.map((habit) => {
+          const detected = autoKind(habit);
+          const mode = modes[habit.id] ?? "auto";
+          return (
+            <li key={habit.id} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_11rem] sm:items-center">
+              <p className="truncate text-sm">{habit.name}</p>
+              <select
+                value={mode}
+                aria-label={`Alarm for ${habit.name}`}
+                onChange={(event) => {
+                  const next = event.target.value as AlarmMode;
+                  writeAlarmMode(profile.id, habit.id, next);
+                  setModes(readAlarmModes(profile.id));
+                }}
+                className="h-12 rounded-2xl border border-line bg-paper px-3 text-sm"
+              >
+                <option value="auto">Auto · {detected === "salah" ? "Salah" : detected === "study" ? "Study" : "Off"}</option>
+                <option value="salah">Salah</option>
+                <option value="study">Study</option>
+                <option value="off">Off</option>
+              </select>
+            </li>
+          );
+        })}
+        {timed.length === 0 ? <li className="text-sm text-muted">Add a habit with a time and it can alarm.</li> : null}
+      </ul>
+    </section>
   );
 }
 

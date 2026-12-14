@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { Profile } from "@/lib/types";
-import { PrayerReminder } from "@/components/prayer-reminder";
+import type { Habit, Profile } from "@/lib/types";
+import { AlarmClock } from "@/components/alarm-clock";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 const LINKS = [
@@ -16,9 +16,13 @@ const LINKS = [
 
 export function AppShell({
   profile,
+  habits,
+  exam,
   children,
 }: {
   profile: Profile;
+  habits: Habit[];
+  exam: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -75,7 +79,7 @@ export function AppShell({
           })}
         </ul>
       </nav>
-      <PrayerReminder profile={profile} />
+      <AlarmClock profile={profile} habits={habits} exam={exam} />
     </div>
   );
 }

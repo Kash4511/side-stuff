@@ -124,16 +124,17 @@ export async function loadLeaderboard(userId: string, today: string) {
   const { supabase } = await requireUser();
   const from = addDays(today, -370);
   const [points, friends, profile] = await Promise.all([
-    supabase.from("points_daily").select("user_id, date, points").gte("date", from),
+    supabase.from("points_daily").select("user_id, date, points, completion_percent").gte("date", from),
     supabase.rpc("friend_overview"),
     supabase.from("profiles").select("*").eq("id", userId).single(),
   ]);
 
   return {
-    points: ((points.data ?? []) as Pick<PointsDay, "user_id" | "date" | "points">[]).map((row) => ({
+    points: ((points.data ?? []) as Pick<PointsDay, "user_id" | "date" | "points" | "completion_percent">[]).map((row) => ({
       user_id: row.user_id,
       date: row.date,
       points: num(row.points),
+      percent: num(row.completion_percent),
     })),
     cards: ((friends.data ?? []) as FriendCard[]).map(asFriend),
     profile: asProfile(profile.data as Profile),

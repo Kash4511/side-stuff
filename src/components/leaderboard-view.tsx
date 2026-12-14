@@ -6,7 +6,7 @@ import { monthStart, weekRange } from "@/lib/dates";
 import { personName } from "@/lib/format";
 import type { FriendCard, Profile } from "@/lib/types";
 
-type Row = { user_id: string; date: string; points: number };
+type Row = { user_id: string; date: string; points: number; percent: number };
 type Tab = "today" | "week" | "month" | "all";
 
 export function LeaderboardView({
@@ -49,16 +49,10 @@ export function LeaderboardView({
     });
   }
 
-  const totals = new Map<string, number>();
-  for (const row of points) {
-    if (row.date < range.start || row.date > range.end) continue;
-    totals.set(row.user_id, (totals.get(row.user_id) ?? 0) + row.points);
-  }
-
   const ranked = [...people.values()]
     .filter((person) => !person.hidden)
-    .map((person) => ({ ...person, points: totals.get(person.id) ?? 0 }))
-    .sort((a, b) => b.points - a.points || b.streak - a.streak || a.username.localeCompare(b.username));
+    .map((person) => ({ ...person, score: averagePercent(points, person.id, range.start, range.end) }))
+    .sort((a, b) => b.score - a.score || b.streak - a.streak || a.username.localeCompare(b.username));
 
   const hidden = [...people.values()].filter((person) => person.hidden);
   const winnerId = winnerOf(points, people, lastWeek.start, lastWeek.end);
@@ -68,7 +62,7 @@ export function LeaderboardView({
       <header>
         <h1 className="serif text-4xl">Ranks</h1>
         <p className="mt-1 text-sm text-muted">
-          You and your friends. The week runs Monday to Sunday and resets each Monday.
+          Rank is the share of your own tasks you finished. One finished task and sixteen finished tasks both count as 100%.
         </p>
       </header>
 
@@ -117,7 +111,7 @@ export function LeaderboardView({
                 {person.id === winnerId ? <span className="ml-2 text-moss">Week winner</span> : null}
               </p>
             </div>
-            <p className="text-lg font-semibold tabular-nums">{person.points}</p>
+            <p className="text-lg font-semibold tabular-nums">{person.score}%</p>
           </li>
         ))}
       </ol>
@@ -129,11 +123,11 @@ export function LeaderboardView({
       ) : null}
 
       <details className="text-sm text-muted">
-        <summary className="cursor-pointer">How points work</summary>
+        <summary className="cursor-pointer">How ranking works</summary>
         <p className="mt-2 leading-6">
-          10 for each finished checkbox. Counters earn up to 10, in proportion to the target
-          (job applications use that day&apos;s target). A finished day adds 20. The streak adds 2
-          points per day, capped at 30. This week is {thisWeek.start} to {today}.
+          Each day is the percent of that person&apos;s tasks they finished. A week, month, or all-time
+          rank is the average of those days. Someone with 1 task and someone with 16 are on the same
+          scale. A tie goes to the longer streak. This week is {thisWeek.start} to {today}.
         </p>
       </details>
     </div>
@@ -157,23 +151,25 @@ function rangeFor(tab: Tab, today: string) {
   return { start: "1970-01-01", end: today };
 }
 
+function averagePercent(points: Row[], userId: string, start: string, end: string) {
+  const days = points.filter((row) => row.user_id === userId && row.date >= start && row.date <= end);
+  if (days.length === 0) return 0;
+  const sum = days.reduce((total, day) => total + day.percent, 0);
+  return Math.round(sum / days.length);
+}
+
 function winnerOf(
   points: Row[],
   people: Map<string, Person>,
   start: string,
   end: string,
 ) {
-  const totals = new Map<string, number>();
-  for (const row of points) {
-    if (row.date < start || row.date > end) continue;
-    const person = people.get(row.user_id);
-    if (!person || person.hidden) continue;
-    totals.set(row.user_id, (totals.get(row.user_id) ?? 0) + row.points);
+  let best: { id: string; score: number } | null = null;
+  for (const person of people.values()) {
+    if (person.hidden) continue;
+    const score = averagePercent(points, person.id, start, end);
+    if (!best || score > best.score) best = { id: person.id, score };
   }
-  let best: { id: string; points: number } | null = null;
-  for (const [id, value] of totals) {
-    if (!best || value > best.points) best = { id, points: value };
-  }
-  if (!best || best.points <= 0) return null;
+  if (!best || best.score <= 0) return null;
   return best.id;
 }

@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { SetupGuide } from "@/components/setup-guide";
-import { ensureStats, loadProfile, requireUser } from "@/lib/data";
+import { todayISO } from "@/lib/dates";
+import { ensureStats, loadOwnHabits, loadProfile, requireUser } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 export default async function MainLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured()) return <SetupGuide />;
 
-  const { user } = await requireUser();
+  const { user, supabase } = await requireUser();
   if (!user) redirect("/login");
 
   const profile = await loadProfile(user.id);
@@ -26,5 +27,14 @@ export default async function MainLayout({ children }: { children: React.ReactNo
   }
 
   const ready = await ensureStats(profile);
-  return <AppShell profile={ready}>{children}</AppShell>;
+  const today = todayISO(ready.timezone);
+  const [habits, examDay] = await Promise.all([
+    loadOwnHabits(user.id),
+    supabase.from("daily_plans").select("is_exam_day").eq("user_id", user.id).eq("date", today).maybeSingle(),
+  ]);
+  return (
+    <AppShell profile={ready} habits={habits} exam={Boolean(examDay.data?.is_exam_day)}>
+      {children}
+    </AppShell>
+  );
 }
