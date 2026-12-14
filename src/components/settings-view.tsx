@@ -2,8 +2,10 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { archiveHabit, linkDemoFriends, reorderHabits, saveHabit, signOut, updateProfile } from "@/lib/actions";
-import { autoKind, playAlarm, readAlarmModes, stopAlarmSound, unlockAlarmSound, writeAlarmMode, type AlarmMode } from "@/lib/alarms";
-import type { AsrMethod, Habit, HabitType, Profile, Visibility } from "@/lib/types";
+import { autoKind, playAlarm, readAlarmModes, scheduleAlarms, stopAlarmSound, unlockAlarmSound, writeAlarmMode, type AlarmMode } from "@/lib/alarms";
+import { todayISO } from "@/lib/dates";
+import { minutesToLabel } from "@/lib/format";
+import type { AsrMethod, Habit, HabitType, PrayerTimings, Profile, Visibility } from "@/lib/types";
 import { CATEGORIES } from "@/lib/types";
 
 export function SettingsView({ profile, habits }: { profile: Profile; habits: Habit[] }) {
@@ -128,20 +130,27 @@ function ProfileForm({ profile }: { profile: Profile }) {
           className="h-5 w-5 accent-moss"
           checked={form.reminder_enabled}
           onChange={async (event) => {
-            if (event.target.checked && "Notification" in window) {
+            const enabled = event.target.checked;
+            let note = enabled ? "Alarms are on." : "Alarms are off.";
+            if (enabled && "Notification" in window && Notification.permission !== "granted") {
               const permission = await Notification.requestPermission();
               if (permission !== "granted") {
-                setMessage("Notifications are blocked in this browser.");
-                return;
+                note = "Alarms are on. Notifications are blocked, so they only ring while this tab is open.";
               }
             }
-            set("reminder_enabled", event.target.checked);
+            const next = { ...form, reminder_enabled: enabled };
+            set("reminder_enabled", enabled);
+            setMessage("");
+            startTransition(async () => {
+              const result = await updateProfile(next);
+              setMessage(result.error ?? note);
+            });
           }}
         />
         Alarm for salah and study, including while another app is in front
       </label>
       <p className="text-sm text-muted">
-        Salah plays the opening of a recorded adhan. Study plays a marimba ringtone. Leave this site open in the browser so the alarm can reach you in another app.
+        Salah plays the opening of a recorded adhan. Study plays a marimba ringtone. Keep this tab open. Allow notifications if you want the alarm to appear over another app.
       </p>
       <label className="block text-sm">
         <span className="mb-1 block text-muted">Snooze for (minutes)</span>
@@ -162,6 +171,55 @@ function ProfileForm({ profile }: { profile: Profile }) {
   );
 }
 
+function NextAlarm({ profile, habits }: { profile: Profile; habits: Habit[] }) {
+  const [line, setLine] = useState("Checking the next salah and study time…");
+
+  useEffect(() => {
+    let cancelled = false;
+    const today = todayISO(profile.timezone);
+    const school = profile.asr_method === "standard" ? "0" : "1";
+    const url = `/api/prayer-times?city=${encodeURIComponent(profile.city)}&country=${encodeURIComponent(profile.country)}&school=${school}&date=${today}`;
+    (async () => {
+      let prayer: PrayerTimings | null = null;
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
+        if (response.ok) {
+          const body = (await response.json()) as { timings?: PrayerTimings };
+          prayer = body.timings ?? null;
+        }
+      } catch {
+        prayer = null;
+      }
+      if (cancelled) return;
+      const alarms = scheduleAlarms({
+        habits,
+        modes: readAlarmModes(profile.id),
+        date: today,
+        exam: false,
+        prayer,
+        timeZone: profile.timezone,
+      });
+      const upcoming = alarms.filter((alarm) => alarm.at > Date.now());
+      const next = upcoming[0];
+      if (!profile.reminder_enabled) {
+        setLine(next ? `Alarm switch is off. Next would be ${next.name} at ${minutesToLabel(next.minutes)}.` : "Alarm switch is off.");
+        return;
+      }
+      if (!next) {
+        setLine(alarms.length ? "Today's salah and study alarms have already passed." : "No salah or study time is set for today.");
+        return;
+      }
+      const later = upcoming.length - 1;
+      setLine(`Next: ${next.kind === "salah" ? "Salah" : "Study"} · ${next.name} at ${minutesToLabel(next.minutes)}${later ? ` · ${later} more today` : ""}`);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, habits]);
+
+  return <p className="text-sm text-muted">{line}</p>;
+}
+
 function AlarmModes({ profile, habits }: { profile: Profile; habits: Habit[] }) {
   const [modes, setModes] = useState<Record<string, AlarmMode>>({});
   useEffect(() => {
@@ -173,6 +231,7 @@ function AlarmModes({ profile, habits }: { profile: Profile; habits: Habit[] }) 
   return (
     <section className="card space-y-3 p-4">
       <h2 className="text-lg">Salah or study</h2>
+      <NextAlarm profile={profile} habits={habits} />
       <p className="text-sm text-muted">
         Auto detects prayer and study. Pick Salah or Study yourself when you want a different alarm.
       </p>

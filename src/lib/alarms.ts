@@ -1,4 +1,4 @@
-import { isFriday } from "@/lib/dates";
+import { instantInZone, isFriday } from "@/lib/dates";
 import { timeToMinutes } from "@/lib/format";
 import type { Habit, PrayerTimings } from "@/lib/types";
 
@@ -76,11 +76,10 @@ export function scheduleAlarms(input: {
   date: string;
   exam: boolean;
   prayer: PrayerTimings | null;
+  timeZone: string;
   now?: number;
 }): ScheduledAlarm[] {
   const now = input.now ?? Date.now();
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
   const alarms: ScheduledAlarm[] = [];
 
   for (const habit of input.habits) {
@@ -91,7 +90,7 @@ export function scheduleAlarms(input: {
     const value = clock(habit, input.date, input.prayer);
     if (!value) continue;
     const minutes = timeToMinutes(value);
-    const at = start.getTime() + minutes * 60_000;
+    const at = instantInZone(input.date, minutes, input.timeZone);
     if (at < now - 15 * 60_000) continue;
     const name = isFriday(input.date) && habit.friday_label ? habit.friday_label : habit.name;
     alarms.push({
@@ -118,6 +117,8 @@ let audio: AudioContext | null = null;
 let loop = 0;
 let live: AudioScheduledSourceNode[] = [];
 let adhan: HTMLAudioElement | null = null;
+let ringtone: HTMLAudioElement | null = null;
+let ringUrl = "";
 let playToken = 0;
 let clipTimer = 0;
 
@@ -136,6 +137,72 @@ function media(url: string, current: HTMLAudioElement | null) {
 function adhanAudio() {
   adhan = media(ADHAN_URL, adhan);
   return adhan;
+}
+
+function ringAudio() {
+  if (!ringUrl) ringUrl = URL.createObjectURL(marimbaWav());
+  ringtone = media(ringUrl, ringtone);
+  return ringtone;
+}
+
+function marimbaWav() {
+  const rate = 22050;
+  const duration = 3.2;
+  const total = Math.floor(rate * duration);
+  const samples = new Float32Array(total);
+  const notes = [880, 1174.66, 1567.98, 1174.66, 880, 698.46, 880, 1174.66];
+  const times = [0, 0.16, 0.32, 0.48, 0.72, 0.88, 1.08, 1.28];
+  for (let index = 0; index < notes.length; index += 1) {
+    const frequency = notes[index];
+    const start = Math.floor(times[index] * rate);
+    const partials = [
+      { ratio: 1, gain: 0.42, decay: 0.5 },
+      { ratio: 4, gain: 0.14, decay: 0.16 },
+      { ratio: 9.3, gain: 0.05, decay: 0.07 },
+    ];
+    for (const partial of partials) {
+      const freq = frequency * partial.ratio;
+      const length = Math.min(total - start, Math.floor(partial.decay * rate));
+      for (let i = 0; i < length; i += 1) {
+        const t = i / rate;
+        samples[start + i] += Math.sin(2 * Math.PI * freq * t) * partial.gain * Math.exp(-t / (partial.decay * 0.34));
+      }
+    }
+    const click = Math.floor(rate * 0.012);
+    for (let i = 0; i < click && start + i < total; i += 1) {
+      samples[start + i] += (Math.random() * 2 - 1) * 0.18 * (1 - i / click);
+    }
+  }
+  return wavBlob(samples, rate);
+}
+
+function wavBlob(samples: Float32Array, rate: number) {
+  const bytes = samples.length * 2;
+  const buffer = new ArrayBuffer(44 + bytes);
+  const view = new DataView(buffer);
+  const text = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i));
+  };
+  text(0, "RIFF");
+  view.setUint32(4, 36 + bytes, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, bytes, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i += 1) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, clamped * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
 }
 
 function prime(clip: HTMLAudioElement) {
@@ -159,6 +226,7 @@ export function unlockAlarmSound() {
   const ctx = context();
   if (ctx.state === "suspended") void ctx.resume();
   prime(adhanAudio());
+  prime(ringAudio());
 }
 
 function release(clip: HTMLAudioElement | null) {
@@ -183,6 +251,7 @@ export function stopAlarmSound() {
   }
   live = [];
   release(adhan);
+  release(ringtone);
 }
 
 function tone(ctx: AudioContext, when: number, frequency: number, duration: number, type: OscillatorType) {
@@ -350,15 +419,43 @@ function playFile(clip: HTMLAudioElement, token: number, start: number, end: num
   });
 }
 
-export function playAlarm(kind: AlarmKind) {
-  stopAlarmSound();
-  if (kind === "study") {
-    playTone("study");
-    return;
-  }
-  const token = playToken;
-  void playFile(adhanAudio(), token, ADHAN_START, ADHAN_END, 1).catch((error: unknown) => {
-    if (token !== playToken || rejected(error)) return;
-    playTone("salah");
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error("timeout")), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
   });
+}
+
+function blocked(error: unknown) {
+  if (!error || typeof error !== "object" || !("name" in error)) return false;
+  return String(error.name) === "NotAllowedError";
+}
+
+export function playAlarm(kind: AlarmKind): Promise<boolean> {
+  stopAlarmSound();
+  const token = playToken;
+  const clip = kind === "study" ? ringAudio() : adhanAudio();
+  const start = kind === "study" ? 0 : ADHAN_START;
+  const end = kind === "study" ? null : ADHAN_END;
+  const times = kind === "study" ? 6 : 1;
+  return withTimeout(playFile(clip, token, start, end, times), 8000).then(
+    () => token === playToken,
+    (error: unknown) => {
+      if (token !== playToken || rejected(error) || blocked(error)) return false;
+      if (error instanceof Error && error.message === "timeout") return false;
+      const ctx = context();
+      if (ctx.state === "suspended") return false;
+      playTone(kind);
+      return true;
+    },
+  );
 }

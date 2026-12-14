@@ -1,4 +1,5 @@
 const timers = new Map();
+const shown = new Set();
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -9,7 +10,9 @@ self.addEventListener("activate", (event) => {
 });
 
 function show(alarm) {
-  return self.registration.showNotification(alarm.title, {
+  if (shown.has(alarm.tag)) return Promise.resolve();
+  shown.add(alarm.tag);
+  const notify = self.registration.showNotification(alarm.title, {
     body: alarm.body,
     tag: alarm.tag,
     renotify: false,
@@ -19,7 +22,8 @@ function show(alarm) {
       { action: "snooze", title: "Snooze" },
       { action: "stop", title: "Stop" },
     ],
-  });
+  }).catch(() => undefined);
+  return Promise.all([notify, tell({ type: "ring", alarm })]);
 }
 
 self.addEventListener("message", (event) => {
@@ -30,6 +34,7 @@ self.addEventListener("message", (event) => {
   const now = Date.now();
   for (const alarm of data.alarms ?? []) {
     const wait = alarm.at - now;
+    if (shown.has(alarm.tag)) continue;
     if (wait < -15 * 60 * 1000 || wait > 18 * 60 * 60 * 1000) continue;
     const handle = setTimeout(() => {
       show(alarm).catch(() => undefined);
@@ -48,7 +53,7 @@ self.addEventListener("notificationclick", (event) => {
       show(again).catch(() => undefined);
     }, wait);
     timers.set(again.tag, handle);
-    event.waitUntil(tell({ type: "snooze", alarm: again }));
+    event.waitUntil(tell({ type: "snooze", alarm: again, previous: alarm.tag }));
     return;
   }
   if (event.action === "stop") {

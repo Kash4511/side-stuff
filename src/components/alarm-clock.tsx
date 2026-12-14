@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   playAlarm,
   readAlarmModes,
@@ -25,6 +25,42 @@ type Notice = {
   at: number;
 };
 
+const STATE = "streaks-alarm-state:";
+let activeTag: string | null = null;
+
+function heard(tag: string) {
+  try {
+    return sessionStorage.getItem(STATE + tag) === "heard";
+  } catch {
+    return false;
+  }
+}
+
+function markHeard(tag: string) {
+  try {
+    sessionStorage.setItem(STATE + tag, "heard");
+  } catch {
+    // private mode
+  }
+}
+
+function announced(tag: string) {
+  try {
+    return sessionStorage.getItem(STATE + tag) != null;
+  } catch {
+    return false;
+  }
+}
+
+function markAnnounced(tag: string) {
+  if (announced(tag)) return;
+  try {
+    sessionStorage.setItem(STATE + tag, "shown");
+  } catch {
+    // private mode
+  }
+}
+
 export function AlarmClock({
   profile,
   habits,
@@ -36,54 +72,36 @@ export function AlarmClock({
 }) {
   const [banner, setBanner] = useState<Notice | null>(null);
   const [snoozed, setSnoozed] = useState<Notice[]>([]);
+  const snoozedRef = useRef(snoozed);
+  snoozedRef.current = snoozed;
 
   useEffect(() => {
     if (!profile.reminder_enabled) return;
-    let timer = 0;
     let cancelled = false;
-    const fired = new Set<string>();
-    const today = todayISO(profile.timezone);
+    let timer = 0;
+    let pulse = 0;
+    let prayerTimer = 0;
+    let prayer: PrayerTimings | null = null;
+    let postedAt = 0;
+    let postedSig = "";
+    let prayerReady = false;
     const school = profile.asr_method === "standard" ? "0" : "1";
-    const prayerUrl = `/api/prayer-times?city=${encodeURIComponent(profile.city)}&country=${encodeURIComponent(profile.country)}&school=${school}&date=${today}`;
 
-    function ring(notice: Notice) {
-      if (fired.has(notice.tag) || sessionStorage.getItem(`streaks-alarmed:${notice.tag}`)) return;
-      fired.add(notice.tag);
-      sessionStorage.setItem(`streaks-alarmed:${notice.tag}`, "1");
-      setBanner(notice);
-      playAlarm(notice.kind);
-      navigator.serviceWorker?.ready.then((registration) => {
-        registration.showNotification(notice.title, {
-          body: notice.body,
-          tag: notice.tag,
-          requireInteraction: true,
-          data: notice,
-          actions: [
-            { action: "snooze", title: "Snooze" },
-            { action: "stop", title: "Stop" },
-          ],
-        } as NotificationOptions).catch(() => undefined);
-      }).catch(() => undefined);
-    }
-
-    async function tick() {
-      if (cancelled) return;
+    function list(): Notice[] {
+      const today = todayISO(profile.timezone);
       const modes = readAlarmModes(profile.id);
-      let prayer: PrayerTimings | null = null;
-      try {
-        const response = await fetch(prayerUrl);
-        if (response.ok) {
-          const body = (await response.json()) as { timings?: PrayerTimings };
-          prayer = body.timings ?? null;
-        }
-      } catch {
-        prayer = null;
-      }
-      const planned = scheduleAlarms({ habits, modes, date: today, exam, prayer });
-      const extra = snoozed.filter((item) => item.at > Date.now() - 60_000);
+      const planned = scheduleAlarms({
+        habits,
+        modes,
+        date: today,
+        exam,
+        prayer,
+        timeZone: profile.timezone,
+      });
+      const extras = snoozedRef.current.filter((item) => item.at > Date.now() - 60_000);
       const alarms: ScheduledAlarm[] = [
         ...planned,
-        ...extra.map((item) => ({
+        ...extras.map((item) => ({
           id: item.tag,
           baseId: item.tag,
           habitId: item.habitId,
@@ -93,7 +111,7 @@ export function AlarmClock({
           minutes: 0,
         })),
       ];
-      const payload = alarms.map((alarm) => ({
+      return alarms.map((alarm) => ({
         tag: alarm.id,
         name: alarm.name,
         title: alarm.kind === "salah" ? `Salah · ${alarm.name}` : `Study · ${alarm.name}`,
@@ -103,67 +121,164 @@ export function AlarmClock({
         snoozeMinutes: profile.reminder_minutes,
         at: alarm.at,
       }));
-      navigator.serviceWorker?.ready.then((registration) => {
-        registration.active?.postMessage({
-          type: "schedule",
-          alarms: payload.filter((alarm) => alarm.at > Date.now() - 2000),
-        });
-      }).catch(() => undefined);
+    }
 
+    function notify(notice: Notice) {
+      if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+      navigator.serviceWorker?.ready
+        .then((registration) => {
+          registration
+            .showNotification(notice.title, {
+              body: notice.body,
+              tag: notice.tag,
+              requireInteraction: true,
+              data: notice,
+              actions: [
+                { action: "snooze", title: "Snooze" },
+                { action: "stop", title: "Stop" },
+              ],
+            } as NotificationOptions)
+            .catch(() => undefined);
+        })
+        .catch(() => undefined);
+    }
+
+    function ring(notice: Notice) {
+      if (cancelled || heard(notice.tag)) return;
+      const first = !announced(notice.tag);
+      markAnnounced(notice.tag);
+      if (first) {
+        setBanner(notice);
+        notify(notice);
+      }
+      if (activeTag) return;
+      activeTag = notice.tag;
+      void playAlarm(notice.kind).then((ok) => {
+        if (activeTag === notice.tag && !ok) activeTag = null;
+        if (!ok) return;
+        markHeard(notice.tag);
+        window.setTimeout(() => {
+          if (activeTag === notice.tag) activeTag = null;
+        }, notice.kind === "salah" ? 32_000 : 20_000);
+      });
+    }
+
+    function check() {
+      if (cancelled || !prayerReady) return;
+      const notices = list();
       const now = Date.now();
-      const due = payload.find((alarm) => alarm.at <= now && now - alarm.at < 15 * 60_000);
-      if (due) ring(due);
-      const upcoming = payload.filter((alarm) => alarm.at > now).sort((a, b) => a.at - b.at)[0];
-      const wait = upcoming ? Math.min(upcoming.at - now, 20_000) : 20_000;
-      timer = window.setTimeout(tick, Math.max(wait, 1000));
+      const signature = notices.map((alarm) => `${alarm.tag}@${alarm.at}`).join("|");
+      if (signature !== postedSig || now - postedAt > 20_000) {
+        postedSig = signature;
+        postedAt = now;
+        navigator.serviceWorker?.ready
+          .then((registration) => {
+            registration.active?.postMessage({
+              type: "schedule",
+              alarms: notices.filter((alarm) => alarm.at > now - 2000),
+            });
+          })
+          .catch(() => undefined);
+      }
+      const due = notices
+        .filter((alarm) => alarm.at <= now && now - alarm.at < 15 * 60_000 && !heard(alarm.tag))
+        .sort((a, b) => a.at - b.at);
+      if (due[0]) ring(due[0]);
+      const upcoming = notices.filter((alarm) => alarm.at > now).sort((a, b) => a.at - b.at)[0];
+      window.clearTimeout(timer);
+      const wait = upcoming ? Math.max(250, Math.min(upcoming.at - now, 15_000)) : 15_000;
+      timer = window.setTimeout(check, wait);
+    }
+
+    async function loadPrayer() {
+      const today = todayISO(profile.timezone);
+      const prayerUrl = `/api/prayer-times?city=${encodeURIComponent(profile.city)}&country=${encodeURIComponent(profile.country)}&school=${school}&date=${today}`;
+      try {
+        const response = await fetch(prayerUrl, { signal: AbortSignal.timeout(4000) });
+        if (response.ok) {
+          const body = (await response.json()) as { timings?: PrayerTimings };
+          prayer = body.timings ?? prayer;
+        }
+      } catch {
+        // Planned times still ring if the prayer service is slow.
+      }
+      prayerReady = true;
+      if (!cancelled) check();
     }
 
     function onMessage(event: MessageEvent) {
       const data = event.data;
-      if (!data) return;
+      if (!data || typeof data !== "object") return;
       if (data.type === "stop") {
+        const tag = typeof data.tag === "string" ? data.tag : activeTag;
+        if (tag) markHeard(tag);
+        activeTag = null;
         stopAlarmSound();
         setBanner(null);
         return;
       }
       if (data.type === "snooze" && data.alarm) {
-        sessionStorage.removeItem(`streaks-alarmed:${data.alarm.tag}`);
-        setSnoozed((current) => [...current, data.alarm as Notice]);
+        if (typeof data.previous === "string") markHeard(data.previous);
+        activeTag = null;
         stopAlarmSound();
         setBanner(null);
+        const next = data.alarm as Notice;
+        snoozedRef.current = [...snoozedRef.current, next];
+        setSnoozed(snoozedRef.current);
+        return;
+      }
+      if (data.type === "ring" && data.alarm) {
+        ring(data.alarm as Notice);
         return;
       }
       if (data.type === "open" && data.alarm) {
-        setBanner(data.alarm as Notice);
-        playAlarm(data.alarm.kind);
+        const notice = data.alarm as Notice;
+        setBanner(notice);
+        activeTag = null;
+        void playAlarm(notice.kind);
       }
     }
 
-    function onModes() {
-      window.clearTimeout(timer);
-      tick().catch(() => undefined);
+    let unlocked = false;
+    function onPointer() {
+      if (!unlocked) {
+        unlocked = true;
+        unlockAlarmSound();
+      }
+      check();
     }
 
     navigator.serviceWorker?.register("/sw.js").catch(() => undefined);
-    window.addEventListener("pointerdown", unlockAlarmSound, { once: true });
+    window.addEventListener("pointerdown", onPointer);
     navigator.serviceWorker?.addEventListener("message", onMessage);
-    window.addEventListener("streaks-alarm-modes", onModes);
-    document.addEventListener("visibilitychange", onModes);
-    tick().catch(() => undefined);
+    window.addEventListener("streaks-alarm-modes", check);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    pulse = window.setInterval(check, 1000);
+    void loadPrayer();
+    prayerTimer = window.setInterval(() => void loadPrayer(), 30 * 60_000);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      window.clearInterval(pulse);
+      window.clearInterval(prayerTimer);
+      window.removeEventListener("pointerdown", onPointer);
       navigator.serviceWorker?.removeEventListener("message", onMessage);
-      window.removeEventListener("streaks-alarm-modes", onModes);
-      document.removeEventListener("visibilitychange", onModes);
+      window.removeEventListener("streaks-alarm-modes", check);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
     };
-  }, [profile, habits, exam, snoozed]);
+  }, [profile, habits, exam]);
 
   if (!banner) return null;
 
   function snooze() {
     if (!banner) return;
+    markHeard(banner.tag);
+    if (activeTag === banner.tag) activeTag = null;
     stopAlarmSound();
     const at = Date.now() + Math.max(1, profile.reminder_minutes) * 60_000;
     const next: Notice = {
@@ -172,20 +287,29 @@ export function AlarmClock({
       at,
       body: `Snoozed until ${minutesToLabel(nowMinutes(profile.timezone) + profile.reminder_minutes)}`,
     };
-    sessionStorage.setItem(`streaks-alarmed:${banner.tag}`, "1");
-    setSnoozed((current) => [...current, next]);
+    snoozedRef.current = [...snoozedRef.current, next];
+    setSnoozed(snoozedRef.current);
+    setBanner(null);
+  }
+
+  function stop() {
+    if (banner) markHeard(banner.tag);
+    if (banner && activeTag === banner.tag) activeTag = null;
+    stopAlarmSound();
     setBanner(null);
   }
 
   function choose(kind: "salah" | "study") {
     if (!banner) return;
     writeAlarmMode(profile.id, banner.habitId, kind);
-    setBanner({
+    const next = {
       ...banner,
       kind,
       title: `${kind === "salah" ? "Salah" : "Study"} · ${banner.name}`,
-    });
-    playAlarm(kind);
+    };
+    setBanner(next);
+    activeTag = next.tag;
+    void playAlarm(kind);
   }
 
   return (
@@ -196,14 +320,7 @@ export function AlarmClock({
         <button type="button" onClick={snooze} className="h-11 rounded-full bg-paper px-4 font-medium text-ink">
           Snooze {profile.reminder_minutes}m
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            stopAlarmSound();
-            setBanner(null);
-          }}
-          className="h-11 rounded-full border border-paper/40 px-4"
-        >
+        <button type="button" onClick={stop} className="h-11 rounded-full border border-paper/40 px-4">
           Stop
         </button>
         <button type="button" onClick={() => choose("salah")} className={`h-11 rounded-full px-4 ${banner.kind === "salah" ? "bg-paper text-ink" : "border border-paper/40"}`}>

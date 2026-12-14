@@ -88,6 +88,33 @@ export function recentDays(today: string): string[] {
   return Array.from({ length: 7 }, (_, index) => addDays(today, index - 6));
 }
 
+/** UTC instant for a clock time on a civil date in `timeZone`. */
+export function instantInZone(iso: string, minutes: number, timeZone: string): number {
+  const [year, month, day] = iso.split("-").map(Number);
+  const whole = Math.max(0, Math.round(minutes));
+  const wall = Date.UTC(year, month - 1, day, 0, whole, 0);
+  const offset = (utc: number) => {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).formatToParts(new Date(utc));
+    const pick = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? "0");
+    let hour = pick("hour");
+    if (hour === 24) hour = 0;
+    const asUtc = Date.UTC(pick("year"), pick("month") - 1, pick("day"), hour, pick("minute"), pick("second"));
+    return asUtc - utc;
+  };
+  let utc = wall - offset(wall);
+  utc = wall - offset(utc);
+  return utc;
+}
+
 export function nowMinutes(timeZone: string): number {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone,
