@@ -141,7 +141,7 @@ function ProfileForm({ profile }: { profile: Profile }) {
         Alarm for salah and study, including while another app is in front
       </label>
       <p className="text-sm text-muted">
-        Salah uses an adhan tone and study uses a ringtone. Leave this site open in the browser so the alarm can reach you in another app.
+        Salah plays a recorded adhan. Study uses a ringtone. Leave this site open in the browser so the alarm can reach you in another app.
       </p>
       <label className="block text-sm">
         <span className="mb-1 block text-muted">Snooze for (minutes)</span>

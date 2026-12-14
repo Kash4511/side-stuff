@@ -108,18 +108,44 @@ export function scheduleAlarms(input: {
   return alarms.sort((a, b) => a.at - b.at);
 }
 
+const ADHAN_URL =
+  "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b0/Beautiful_adhan.ogg/Beautiful_adhan.ogg.mp3";
+
 let audio: AudioContext | null = null;
 let loop = 0;
 let live: OscillatorNode[] = [];
+let adhan: HTMLAudioElement | null = null;
 
 function context() {
   if (!audio) audio = new AudioContext();
   return audio;
 }
 
+function adhanAudio() {
+  if (!adhan) {
+    adhan = new Audio(ADHAN_URL);
+    adhan.preload = "auto";
+  }
+  return adhan;
+}
+
 export function unlockAlarmSound() {
   const ctx = context();
   if (ctx.state === "suspended") void ctx.resume();
+  const clip = adhanAudio();
+  const volume = clip.volume;
+  clip.volume = 0;
+  const started = clip.play();
+  if (!started) return;
+  started
+    .then(() => {
+      clip.pause();
+      clip.currentTime = 0;
+      clip.volume = volume || 1;
+    })
+    .catch(() => {
+      clip.volume = volume || 1;
+    });
 }
 
 export function stopAlarmSound() {
@@ -133,6 +159,10 @@ export function stopAlarmSound() {
     }
   }
   live = [];
+  if (adhan) {
+    adhan.pause();
+    adhan.currentTime = 0;
+  }
 }
 
 function tone(ctx: AudioContext, when: number, frequency: number, duration: number, type: OscillatorType) {
@@ -161,8 +191,7 @@ function phrase(ctx: AudioContext, kind: AlarmKind) {
   notes.forEach((frequency, index) => tone(ctx, now + index * 0.16, frequency, 0.14, "square"));
 }
 
-export function playAlarm(kind: AlarmKind) {
-  stopAlarmSound();
+function playTone(kind: AlarmKind) {
   const ctx = context();
   void ctx.resume();
   let played = 0;
@@ -173,4 +202,21 @@ export function playAlarm(kind: AlarmKind) {
   };
   once();
   loop = window.setInterval(once, kind === "salah" ? 4200 : 1400);
+}
+
+export function playAlarm(kind: AlarmKind) {
+  stopAlarmSound();
+  if (kind === "study") {
+    playTone("study");
+    return;
+  }
+  const clip = adhanAudio();
+  clip.volume = 1;
+  clip.currentTime = 0;
+  const started = clip.play();
+  if (!started) {
+    playTone("salah");
+    return;
+  }
+  started.catch(() => playTone("salah"));
 }
