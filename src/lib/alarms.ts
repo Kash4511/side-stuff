@@ -110,47 +110,79 @@ export function scheduleAlarms(input: {
 
 const ADHAN_URL =
   "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b0/Beautiful_adhan.ogg/Beautiful_adhan.ogg.mp3";
+const RING_URL =
+  "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/bd/Nokia_tune.ogg/Nokia_tune.ogg.mp3";
+// Opening takbirs only: the voice starts just after 0.5s and the phrase ends in the pause before 32s.
+const ADHAN_START = 0.55;
+const ADHAN_END = 30.45;
 
 let audio: AudioContext | null = null;
 let loop = 0;
 let live: OscillatorNode[] = [];
 let adhan: HTMLAudioElement | null = null;
+let ringtone: HTMLAudioElement | null = null;
+let playToken = 0;
+let clipTimer = 0;
 
 function context() {
   if (!audio) audio = new AudioContext();
   return audio;
 }
 
+function media(url: string, current: HTMLAudioElement | null) {
+  if (current) return current;
+  const clip = new Audio(url);
+  clip.preload = "auto";
+  return clip;
+}
+
 function adhanAudio() {
-  if (!adhan) {
-    adhan = new Audio(ADHAN_URL);
-    adhan.preload = "auto";
-  }
+  adhan = media(ADHAN_URL, adhan);
   return adhan;
 }
 
-export function unlockAlarmSound() {
-  const ctx = context();
-  if (ctx.state === "suspended") void ctx.resume();
-  const clip = adhanAudio();
-  const volume = clip.volume;
+function ringAudio() {
+  ringtone = media(RING_URL, ringtone);
+  return ringtone;
+}
+
+function prime(clip: HTMLAudioElement) {
+  if (!clip.paused) return;
+  const token = playToken;
   clip.volume = 0;
   const started = clip.play();
   if (!started) return;
   started
     .then(() => {
+      if (token !== playToken) return;
       clip.pause();
-      clip.currentTime = 0;
-      clip.volume = volume || 1;
+      clip.volume = 1;
     })
     .catch(() => {
-      clip.volume = volume || 1;
+      if (token === playToken) clip.volume = 1;
     });
 }
 
+export function unlockAlarmSound() {
+  const ctx = context();
+  if (ctx.state === "suspended") void ctx.resume();
+  prime(adhanAudio());
+  prime(ringAudio());
+}
+
+function release(clip: HTMLAudioElement | null) {
+  if (!clip) return;
+  clip.onended = null;
+  clip.ontimeupdate = null;
+  clip.pause();
+}
+
 export function stopAlarmSound() {
+  playToken += 1;
   window.clearInterval(loop);
+  window.clearTimeout(clipTimer);
   loop = 0;
+  clipTimer = 0;
   for (const node of live) {
     try {
       node.stop();
@@ -159,10 +191,8 @@ export function stopAlarmSound() {
     }
   }
   live = [];
-  if (adhan) {
-    adhan.pause();
-    adhan.currentTime = 0;
-  }
+  release(adhan);
+  release(ringtone);
 }
 
 function tone(ctx: AudioContext, when: number, frequency: number, duration: number, type: OscillatorType) {
@@ -187,8 +217,10 @@ function phrase(ctx: AudioContext, kind: AlarmKind) {
     notes.forEach((frequency, index) => tone(ctx, now + index * 0.42, frequency, 0.38, "sine"));
     return;
   }
-  const notes = [784, 988, 784, 988, 1175, 988];
-  notes.forEach((frequency, index) => tone(ctx, now + index * 0.16, frequency, 0.14, "square"));
+  tone(ctx, now, 440, 0.4, "sine");
+  tone(ctx, now, 480, 0.4, "sine");
+  tone(ctx, now + 0.6, 440, 0.4, "sine");
+  tone(ctx, now + 0.6, 480, 0.4, "sine");
 }
 
 function playTone(kind: AlarmKind) {
@@ -201,22 +233,96 @@ function playTone(kind: AlarmKind) {
     if (played >= (kind === "salah" ? 6 : 12)) stopAlarmSound();
   };
   once();
-  loop = window.setInterval(once, kind === "salah" ? 4200 : 1400);
+  loop = window.setInterval(once, kind === "salah" ? 4200 : 2600);
+}
+
+function rejected(error: unknown) {
+  if (!error || typeof error !== "object" || !("name" in error)) return false;
+  return String(error.name) === "AbortError";
+}
+
+function playFile(clip: HTMLAudioElement, token: number, start: number, end: number | null, times: number) {
+  clip.volume = 1;
+  let remaining = times;
+
+  const arm = () => {
+    clip.ontimeupdate = () => {
+      if (token !== playToken || end == null) return;
+      if (clip.currentTime >= end) {
+        clip.ontimeupdate = null;
+        clip.pause();
+      }
+    };
+    clip.onended = () => {
+      if (token !== playToken) return;
+      remaining -= 1;
+      if (remaining <= 0) return;
+      const again = () => {
+        if (token !== playToken) return;
+        void clip.play();
+      };
+      clip.addEventListener("seeked", again, { once: true });
+      clip.currentTime = start;
+    };
+  };
+
+  const startPlayback = () => {
+    if (token !== playToken) return Promise.resolve();
+    arm();
+    const started = clip.play();
+    if (!started) return Promise.reject(new Error("unavailable"));
+    if (end != null) {
+      void started.then(() => {
+        if (token !== playToken) return;
+        window.clearTimeout(clipTimer);
+        clipTimer = window.setTimeout(() => {
+          if (token !== playToken) return;
+          clip.pause();
+        }, Math.ceil((end - start) * 1000) + 200);
+      });
+    }
+    return started;
+  };
+
+  const seek = () => {
+    if (token !== playToken) return Promise.resolve();
+    if (Math.abs(clip.currentTime - start) < 0.08) return startPlayback();
+    return new Promise<void>((resolve, reject) => {
+      const done = () => {
+        startPlayback().then(() => resolve()).catch(reject);
+      };
+      clip.addEventListener("seeked", done, { once: true });
+      try {
+        clip.currentTime = start;
+      } catch (error) {
+        clip.removeEventListener("seeked", done);
+        reject(error);
+      }
+    });
+  };
+
+  if (clip.readyState >= 1) return seek();
+  return new Promise<void>((resolve, reject) => {
+    clip.addEventListener("error", () => reject(new Error("load")), { once: true });
+    clip.addEventListener(
+      "loadedmetadata",
+      () => {
+        seek().then(() => resolve()).catch(reject);
+      },
+      { once: true },
+    );
+  });
 }
 
 export function playAlarm(kind: AlarmKind) {
   stopAlarmSound();
-  if (kind === "study") {
-    playTone("study");
-    return;
-  }
-  const clip = adhanAudio();
-  clip.volume = 1;
-  clip.currentTime = 0;
-  const started = clip.play();
-  if (!started) {
-    playTone("salah");
-    return;
-  }
-  started.catch(() => playTone("salah"));
+  const token = playToken;
+  const clip = kind === "study" ? ringAudio() : adhanAudio();
+  const start = kind === "study" ? 0 : ADHAN_START;
+  const end = kind === "study" ? null : ADHAN_END;
+  const times = kind === "study" ? 4 : 1;
+  void playFile(clip, token, start, end, times).catch((error: unknown) => {
+    if (token !== playToken || rejected(error)) return;
+    playTone(kind);
+  });
 }
