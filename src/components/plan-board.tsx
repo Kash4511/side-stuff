@@ -219,7 +219,7 @@ export function PlanBoard({
           <NewUnit date={day} submitLabel="Add to this day" />
         </section>
         <DayTimetable
-          key={`${day}:${habits.map((habit) => `${habit.id}:${habit.planned_time}:${habit.friday_time}:${habit.name}:${habit.archived_on}:${habit.weekdays ?? ""}`).join("|")}`}
+          key={day}
           day={day}
           habits={habits}
           userId={userId}

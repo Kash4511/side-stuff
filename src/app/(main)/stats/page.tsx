@@ -69,15 +69,18 @@ export default async function StatsPage() {
 
       <section className="card p-4">
         <h2 className="text-sm uppercase tracking-[0.14em] text-muted">Last 14 days</h2>
-        <div className="mt-4 flex h-28 items-end gap-1">
+        <div className="mt-4 flex h-28 items-end gap-1 border-b border-line">
           {recent.map((point) => (
-            <div key={point.date} className="flex flex-1 flex-col items-center gap-1">
-              <div
-                title={`${point.date} · ${Math.round(point.completion_percent)}%`}
-                className="w-full rounded-t-md bg-moss"
-                style={{ height: `${Math.max(4, point.completion_percent)}%` }}
-              />
+            <div key={point.date} className="flex h-full min-w-0 flex-1 items-end" title={`${point.date} · ${Math.round(point.completion_percent)}%`}>
+              <div className="w-full rounded-t-md bg-moss" style={{ height: `${Math.max(6, point.completion_percent)}%` }} />
             </div>
+          ))}
+        </div>
+        <div className="mt-1 flex gap-1">
+          {recent.map((point) => (
+            <span key={`${point.date}-day`} className="min-w-0 flex-1 text-center text-[10px] text-muted">
+              {Number(point.date.slice(8))}
+            </span>
           ))}
         </div>
       </section>
