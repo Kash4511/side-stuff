@@ -67,7 +67,10 @@ create table if not exists public.habits (
   prayer_key text,
   friday_label text,
   friday_time time,
+  -- Bit 0 = Monday … bit 6 = Sunday. 127 means every day.
+  weekdays int not null default 127,
   created_at timestamptz not null default now(),
+  constraint habits_weekdays check (weekdays between 1 and 127),
   constraint habits_type check (type in ('checkbox', 'counter')),
   constraint habits_target check (target is null or target > 0)
 );
@@ -316,6 +319,7 @@ begin
       where h.user_id = v_user
         and h.starts_on <= v_date
         and (h.archived_on is null or h.archived_on >= v_date)
+        and (coalesce(h.weekdays, 127) & (1 << ((extract(dow from v_date)::int + 6) % 7))) <> 0
         and not (
           coalesce(l.skipped, false)
           or (h.skip_on_exam and v_exam and (l.id is null or coalesce(l.skipped, false)))
@@ -404,6 +408,19 @@ alter table public.profiles alter column exam_date drop not null;
 alter table public.profiles alter column exam_date set default null;
 
 alter table public.daily_plans add column if not exists border_color text not null default '';
+
+alter table public.habits add column if not exists weekdays int not null default 127;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'habits_weekdays'
+  ) then
+    alter table public.habits
+      add constraint habits_weekdays
+      check (weekdays between 1 and 127);
+  end if;
+end $$;
 
 do $$
 begin

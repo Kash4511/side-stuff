@@ -219,9 +219,10 @@ export function PlanBoard({
           <NewUnit date={day} submitLabel="Add to this day" />
         </section>
         <DayTimetable
-          key={`${day}:${habits.map((habit) => `${habit.id}:${habit.planned_time}:${habit.friday_time}:${habit.name}:${habit.archived_on}`).join("|")}`}
+          key={`${day}:${habits.map((habit) => `${habit.id}:${habit.planned_time}:${habit.friday_time}:${habit.name}:${habit.archived_on}:${habit.weekdays ?? ""}`).join("|")}`}
           day={day}
           habits={habits}
+          userId={userId}
         />
         <DayForm
           key={`${day}:${plan?.extra_task ?? ""}:${plan?.job_target ?? 10}:${plan?.is_exam_day ?? false}`}

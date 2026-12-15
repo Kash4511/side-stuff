@@ -200,12 +200,31 @@ export async function archiveHabit(id: string) {
   return { ok: true as const };
 }
 
+function weekdayMask(value: number) {
+  const mask = Math.round(value);
+  if (mask >= 1 && mask <= 127) return mask;
+  return 127;
+}
+
+async function storeWeekdays(
+  supabase: Awaited<ReturnType<typeof context>>["supabase"],
+  id: string,
+  userId: string,
+  mask: number,
+) {
+  const { error } = await supabase.from("habits").update({ weekdays: mask }).eq("id", id).eq("user_id", userId);
+  if (!error) return true;
+  if (/weekdays/i.test(error.message)) return false;
+  return { error: error.message };
+}
+
 export async function saveDayBlock(input: {
   id?: string;
   date: string;
   name: string;
   time: string;
   onlyThisDay: boolean;
+  weekdays: number;
 }) {
   const { supabase, user } = await context();
   if (!user) return { error: "Not signed in." };
@@ -214,6 +233,7 @@ export async function saveDayBlock(input: {
   if (!name) return { error: "Give the block a name." };
   const planned = normalizeTime(input.time);
   if (!/^\d{2}:\d{2}:\d{2}$/.test(planned)) return { error: "Use a time like 07:45." };
+  const mask = input.onlyThisDay ? 127 : weekdayMask(input.weekdays);
 
   if (input.id) {
     const { data: habit } = await supabase
@@ -223,37 +243,62 @@ export async function saveDayBlock(input: {
       .eq("user_id", user.id)
       .maybeSingle();
     if (!habit) return { error: "That block is gone." };
-    const oneDay = habit.archived_on && habit.starts_on === habit.archived_on;
-    const patch: { name: string; planned_time?: string; friday_time?: string } = { name };
-    if (!oneDay && isFriday(input.date) && habit.friday_time) patch.friday_time = planned;
+    const oneDay = Boolean(habit.archived_on && habit.starts_on === habit.archived_on);
+    const patch: {
+      name: string;
+      planned_time?: string;
+      friday_time?: string;
+      archived?: boolean;
+      archived_on?: string | null;
+      starts_on?: string;
+    } = { name };
+    if (!input.onlyThisDay && !oneDay && isFriday(input.date) && habit.friday_time) patch.friday_time = planned;
     else patch.planned_time = planned;
+    if (input.onlyThisDay) {
+      patch.starts_on = input.date;
+      patch.archived = true;
+      patch.archived_on = input.date;
+    } else if (oneDay) {
+      patch.archived = false;
+      patch.archived_on = null;
+      patch.starts_on = input.date;
+    }
     const { error } = await supabase.from("habits").update(patch).eq("id", input.id).eq("user_id", user.id);
     if (error) return { error: error.message };
-  } else {
-    const { data: existing } = await supabase
-      .from("habits")
-      .select("sort_order")
-      .eq("user_id", user.id)
-      .order("sort_order", { ascending: false })
-      .limit(1);
-    const { error } = await supabase.from("habits").insert({
-      user_id: user.id,
-      name,
-      category: "Plan",
-      type: "checkbox",
-      planned_time: planned,
-      visible_to_friends: true,
-      skip_on_exam: false,
-      sort_order: (existing?.[0]?.sort_order ?? 0) + 10,
-      starts_on: input.date,
-      archived: input.onlyThisDay,
-      archived_on: input.onlyThisDay ? input.date : null,
-    });
-    if (error) return { error: error.message };
+    const saved = await storeWeekdays(supabase, input.id, user.id, mask);
+    if (typeof saved !== "boolean") return saved;
+    refresh();
+    return { ok: true as const, id: input.id, weekdaysSaved: saved };
   }
 
+  const { data: existing } = await supabase
+    .from("habits")
+    .select("sort_order")
+    .eq("user_id", user.id)
+    .order("sort_order", { ascending: false })
+    .limit(1);
+  const row = {
+    user_id: user.id,
+    name,
+    category: "Plan",
+    type: "checkbox" as const,
+    planned_time: planned,
+    visible_to_friends: true,
+    skip_on_exam: false,
+    sort_order: (existing?.[0]?.sort_order ?? 0) + 10,
+    starts_on: input.date,
+    archived: input.onlyThisDay,
+    archived_on: input.onlyThisDay ? input.date : null,
+  };
+  let inserted = await supabase.from("habits").insert({ ...row, weekdays: mask }).select("id").single();
+  let weekdaysSaved = true;
+  if (inserted.error && /weekdays/i.test(inserted.error.message)) {
+    weekdaysSaved = false;
+    inserted = await supabase.from("habits").insert(row).select("id").single();
+  }
+  if (inserted.error || !inserted.data) return { error: inserted.error?.message ?? "Could not add that task." };
   refresh();
-  return { ok: true as const };
+  return { ok: true as const, id: inserted.data.id as string, weekdaysSaved };
 }
 
 export async function removeDayBlock(id: string, date: string) {
@@ -266,9 +311,6 @@ export async function removeDayBlock(id: string, date: string) {
     .eq("user_id", user.id)
     .maybeSingle();
   if (!habit) return { error: "That block is gone." };
-  if (!(habit.archived_on && habit.starts_on === habit.archived_on)) {
-    return { error: "Routine blocks stay in Settings. This removes a one-day block." };
-  }
   const { error } = await supabase
     .from("habits")
     .update({ archived: true, archived_on: addDays(date, -1) })

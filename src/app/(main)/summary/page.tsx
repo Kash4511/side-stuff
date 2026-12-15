@@ -2,6 +2,7 @@ import Link from "next/link";
 import { addDays, formatPretty, todayISO, weekRange } from "@/lib/dates";
 import { loadProfile, loadStats, requireUser } from "@/lib/data";
 import { habitRatio, isExcluded, streakRuns, toScoreInput } from "@/lib/scoring";
+import { scheduledOn } from "@/lib/weekdays";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
 export const metadata = { title: "Summary" };
@@ -94,7 +95,7 @@ function weakestHabit(
     const bucket = logsByHabit.get(habit.id);
     for (let offset = 0; offset < 30; offset += 1) {
       const date = addDays(start, offset);
-      if (date > today || date < habit.starts_on) continue;
+      if (date > today || !scheduledOn(habit, date)) continue;
       const plan = planByDate.get(date);
       const input = toScoreInput(habit, bucket?.get(date));
       if (isExcluded(input, Boolean(plan?.is_exam_day))) continue;

@@ -40,6 +40,7 @@ export type Habit = {
   prayer_key: string | null;
   friday_label: string | null;
   friday_time: string | null;
+  weekdays?: number;
 };
 
 export type HabitLog = {

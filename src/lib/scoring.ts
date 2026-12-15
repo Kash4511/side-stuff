@@ -1,4 +1,5 @@
 import { addDays, isFriday, mondayIndex } from "@/lib/dates";
+import { scheduledOn } from "@/lib/weekdays";
 import { normalizeTime } from "@/lib/format";
 import type { Habit, HabitLog, PrayerTimings } from "@/lib/types";
 
@@ -158,7 +159,7 @@ export function effectiveTarget(habit: Pick<Habit, "category" | "target">, jobTa
 type PlanSlice = { is_exam_day: boolean; job_target: number };
 
 export function perHabitStreak(
-  habit: Pick<Habit, "type" | "category" | "target" | "skip_on_exam" | "starts_on">,
+  habit: Pick<Habit, "id" | "type" | "category" | "target" | "skip_on_exam" | "starts_on" | "archived_on" | "weekdays">,
   logs: Pick<HabitLog, "date" | "value" | "skipped">[],
   plans: Map<string, PlanSlice>,
   today: string,
@@ -185,6 +186,10 @@ export function perHabitStreak(
   let streak = 0;
   for (let i = 0; i < 400; i += 1) {
     if (cursor < habit.starts_on) break;
+    if (!scheduledOn(habit, cursor)) {
+      cursor = addDays(cursor, -1);
+      continue;
+    }
     const state = doneOn(cursor);
     if (state === "skip") {
       cursor = addDays(cursor, -1);

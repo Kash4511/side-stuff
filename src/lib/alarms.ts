@@ -1,6 +1,7 @@
 import { instantInZone, isFriday } from "@/lib/dates";
 import { timeToMinutes } from "@/lib/format";
 import type { Habit, PrayerTimings } from "@/lib/types";
+import { readLocalWeekdays, scheduledOn } from "@/lib/weekdays";
 
 export type AlarmKind = "salah" | "study";
 export type AlarmMode = "auto" | AlarmKind | "off";
@@ -17,14 +18,16 @@ export type ScheduledAlarm = {
 
 const SALAH_NAME = /\b(fajr|dhuhr|zuhr|asr|maghrib|isha|jumu'?ah|salah|namaz|prayer)\b/i;
 
-export function autoKind(habit: Pick<Habit, "name" | "category" | "prayer_key" | "friday_label">): AlarmKind | null {
+type KindHabit = Pick<Habit, "name" | "category" | "prayer_key" | "friday_label" | "planned_time" | "friday_time">;
+
+export function autoKind(habit: KindHabit): AlarmKind | null {
   if (habit.prayer_key || habit.category === "Prayer") return "salah";
   if (SALAH_NAME.test(habit.name) || (habit.friday_label && SALAH_NAME.test(habit.friday_label))) return "salah";
-  if (habit.category === "Study" || /\bstudy\b/i.test(habit.name)) return "study";
+  if (habit.planned_time || habit.friday_time || habit.category === "Study" || /\bstudy\b/i.test(habit.name)) return "study";
   return null;
 }
 
-export function resolveKind(habit: Pick<Habit, "name" | "category" | "prayer_key" | "friday_label">, mode: AlarmMode | undefined): AlarmKind | null {
+export function resolveKind(habit: KindHabit, mode: AlarmMode | undefined): AlarmKind | null {
   if (mode === "off") return null;
   if (mode === "salah" || mode === "study") return mode;
   return autoKind(habit);
@@ -58,9 +61,7 @@ export function writeAlarmMode(userId: string, habitId: string, mode: AlarmMode)
 }
 
 function onDay(habit: Habit, date: string) {
-  if (habit.starts_on > date) return false;
-  if (habit.archived_on && habit.archived_on < date) return false;
-  return true;
+  return scheduledOn(habit, date, readLocalWeekdays(habit.user_id));
 }
 
 function clock(habit: Habit, date: string, prayer: PrayerTimings | null) {

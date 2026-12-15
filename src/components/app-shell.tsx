@@ -18,11 +18,13 @@ export function AppShell({
   profile,
   habits,
   exam,
+  requests = 0,
   children,
 }: {
   profile: Profile;
   habits: Habit[];
   exam: boolean;
+  requests?: number;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -36,7 +38,7 @@ export function AppShell({
           </Link>
           <nav className="ml-4 hidden items-center gap-1 md:flex">
             {LINKS.map((link) => (
-              <NavLink key={link.href} href={link.href} pathname={pathname} label={link.label} />
+              <NavLink key={link.href} href={link.href} pathname={pathname} label={link.label} count={link.href === "/friends" ? requests : 0} />
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2">
@@ -72,7 +74,7 @@ export function AppShell({
                   }`}
                   aria-current={active ? "page" : undefined}
                 >
-                  {link.label}
+                  <NavLabel label={link.label} count={link.href === "/friends" ? requests : 0} />
                 </Link>
               </li>
             );
@@ -88,10 +90,12 @@ function NavLink({
   href,
   pathname,
   label,
+  count = 0,
 }: {
   href: string;
   pathname: string;
   label: string;
+  count?: number;
 }) {
   const active = isActive(pathname, href);
   return (
@@ -100,8 +104,21 @@ function NavLink({
       aria-current={active ? "page" : undefined}
       className={`rounded-full px-3 py-2 text-sm ${active ? "bg-moss-soft text-moss-strong" : "text-muted hover:text-ink"}`}
     >
-      {label}
+      <NavLabel label={label} count={count} />
     </Link>
+  );
+}
+
+function NavLabel({ label, count }: { label: string; count: number }) {
+  return (
+    <span className="relative inline-flex">
+      {label}
+      {count > 0 ? (
+        <span className="absolute -right-3 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#dc2626] px-1 text-[10px] font-semibold leading-none text-white">
+          {count > 9 ? "9+" : count}
+        </span>
+      ) : null}
+    </span>
   );
 }
 

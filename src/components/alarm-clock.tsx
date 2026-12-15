@@ -23,6 +23,7 @@ type Notice = {
   habitId: string;
   snoozeMinutes: number;
   at: number;
+  minutes: number;
 };
 
 const STATE = "streaks-alarm-state:";
@@ -71,12 +72,17 @@ export function AlarmClock({
   exam: boolean;
 }) {
   const [banner, setBanner] = useState<Notice | null>(null);
+  const [needsTap, setNeedsTap] = useState(false);
+  const [nextLabel, setNextLabel] = useState("");
   const [snoozed, setSnoozed] = useState<Notice[]>([]);
   const snoozedRef = useRef(snoozed);
   snoozedRef.current = snoozed;
 
   useEffect(() => {
-    if (!profile.reminder_enabled) return;
+    if (!profile.reminder_enabled) {
+      setNextLabel("");
+      return;
+    }
     let cancelled = false;
     let timer = 0;
     let pulse = 0;
@@ -84,7 +90,7 @@ export function AlarmClock({
     let prayer: PrayerTimings | null = null;
     let postedAt = 0;
     let postedSig = "";
-    let prayerReady = false;
+    const attempted = new Set<string>();
     const school = profile.asr_method === "standard" ? "0" : "1";
 
     function list(): Notice[] {
@@ -108,7 +114,7 @@ export function AlarmClock({
           name: item.name,
           kind: item.kind,
           at: item.at,
-          minutes: 0,
+          minutes: item.minutes,
         })),
       ];
       return alarms.map((alarm) => ({
@@ -120,27 +126,37 @@ export function AlarmClock({
         habitId: alarm.habitId,
         snoozeMinutes: profile.reminder_minutes,
         at: alarm.at,
+        minutes: alarm.minutes,
       }));
     }
 
     function notify(notice: Notice) {
       if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-      navigator.serviceWorker?.ready
-        .then((registration) => {
-          registration
-            .showNotification(notice.title, {
-              body: notice.body,
-              tag: notice.tag,
-              requireInteraction: true,
-              data: notice,
-              actions: [
-                { action: "snooze", title: "Snooze" },
-                { action: "stop", title: "Stop" },
-              ],
-            } as NotificationOptions)
-            .catch(() => undefined);
-        })
-        .catch(() => undefined);
+      const options = {
+        body: notice.body,
+        tag: notice.tag,
+        requireInteraction: true,
+        data: notice,
+        actions: [
+          { action: "snooze", title: "Snooze" },
+          { action: "stop", title: "Stop" },
+        ],
+      } as NotificationOptions;
+      const fallback = () => {
+        try {
+          new Notification(notice.title, { body: notice.body, tag: notice.tag });
+        } catch {
+          // The in-app banner still shows.
+        }
+      };
+      const ready = navigator.serviceWorker?.ready;
+      if (!ready) {
+        fallback();
+        return;
+      }
+      ready
+        .then((registration) => registration.showNotification(notice.title, options).catch(fallback))
+        .catch(fallback);
     }
 
     function ring(notice: Notice) {
@@ -148,14 +164,21 @@ export function AlarmClock({
       const first = !announced(notice.tag);
       markAnnounced(notice.tag);
       if (first) {
+        setNeedsTap(false);
         setBanner(notice);
         notify(notice);
       }
-      if (activeTag) return;
+      if (activeTag || attempted.has(notice.tag)) return;
+      attempted.add(notice.tag);
       activeTag = notice.tag;
       void playAlarm(notice.kind).then((ok) => {
-        if (activeTag === notice.tag && !ok) activeTag = null;
-        if (!ok) return;
+        if (!ok) {
+          if (activeTag === notice.tag) activeTag = null;
+          setNeedsTap(true);
+          setBanner(notice);
+          return;
+        }
+        setNeedsTap(false);
         markHeard(notice.tag);
         window.setTimeout(() => {
           if (activeTag === notice.tag) activeTag = null;
@@ -163,8 +186,15 @@ export function AlarmClock({
       });
     }
 
+    function isDue(notice: Notice, now: number, minuteNow: number) {
+      if (heard(notice.tag)) return false;
+      if (notice.tag.includes(":snooze:")) return notice.at <= now && now - notice.at < 15 * 60_000;
+      const late = minuteNow - notice.minutes;
+      return late >= 0 && late < 15;
+    }
+
     function check() {
-      if (cancelled || !prayerReady) return;
+      if (cancelled) return;
       const notices = list();
       const now = Date.now();
       const signature = notices.map((alarm) => `${alarm.tag}@${alarm.at}`).join("|");
@@ -180,11 +210,12 @@ export function AlarmClock({
           })
           .catch(() => undefined);
       }
-      const due = notices
-        .filter((alarm) => alarm.at <= now && now - alarm.at < 15 * 60_000 && !heard(alarm.tag))
-        .sort((a, b) => a.at - b.at);
+      const minuteNow = nowMinutes(profile.timezone);
+      const due = notices.filter((alarm) => isDue(alarm, now, minuteNow)).sort((a, b) => a.at - b.at);
       if (due[0]) ring(due[0]);
       const upcoming = notices.filter((alarm) => alarm.at > now).sort((a, b) => a.at - b.at)[0];
+      const label = upcoming ? `${upcoming.name} · ${upcoming.minutes ? minutesToLabel(upcoming.minutes) : upcoming.body}` : "";
+      setNextLabel((current) => (current === label ? current : label));
       window.clearTimeout(timer);
       const wait = upcoming ? Math.max(250, Math.min(upcoming.at - now, 15_000)) : 15_000;
       timer = window.setTimeout(check, wait);
@@ -202,7 +233,6 @@ export function AlarmClock({
       } catch {
         // Planned times still ring if the prayer service is slow.
       }
-      prayerReady = true;
       if (!cancelled) check();
     }
 
@@ -256,6 +286,7 @@ export function AlarmClock({
     window.addEventListener("focus", check);
     window.addEventListener("pageshow", check);
     pulse = window.setInterval(check, 1000);
+    check();
     void loadPrayer();
     prayerTimer = window.setInterval(() => void loadPrayer(), 30 * 60_000);
 
@@ -273,13 +304,26 @@ export function AlarmClock({
     };
   }, [profile, habits, exam]);
 
-  if (!banner) return null;
+  function hear() {
+    if (!banner) return;
+    unlockAlarmSound();
+    setNeedsTap(false);
+    void playAlarm(banner.kind).then((ok) => {
+      if (!ok) {
+        setNeedsTap(true);
+        return;
+      }
+      markHeard(banner.tag);
+      activeTag = banner.tag;
+    });
+  }
 
   function snooze() {
     if (!banner) return;
     markHeard(banner.tag);
     if (activeTag === banner.tag) activeTag = null;
     stopAlarmSound();
+    setNeedsTap(false);
     const at = Date.now() + Math.max(1, profile.reminder_minutes) * 60_000;
     const next: Notice = {
       ...banner,
@@ -296,6 +340,7 @@ export function AlarmClock({
     if (banner) markHeard(banner.tag);
     if (banner && activeTag === banner.tag) activeTag = null;
     stopAlarmSound();
+    setNeedsTap(false);
     setBanner(null);
   }
 
@@ -308,11 +353,19 @@ export function AlarmClock({
       title: `${kind === "salah" ? "Salah" : "Study"} · ${banner.name}`,
     };
     setBanner(next);
+    setNeedsTap(false);
     activeTag = next.tag;
     void playAlarm(kind);
   }
 
   return (
+    <>
+      {nextLabel && !banner ? (
+        <p className="fixed bottom-20 right-3 z-20 max-w-[16rem] truncate rounded-full border border-line bg-card px-3 py-1.5 text-xs text-muted shadow md:bottom-4">
+          Next alarm · {nextLabel}
+        </p>
+      ) : null}
+      {banner ? (
     <div className="fixed inset-x-4 bottom-24 z-30 mx-auto max-w-md rounded-2xl bg-ink px-4 py-3 text-sm text-paper shadow-lg md:bottom-6">
       <p className="font-medium">{banner.title}</p>
       <p className="mt-1 text-paper/80">{banner.body}</p>
@@ -329,7 +382,14 @@ export function AlarmClock({
         <button type="button" onClick={() => choose("study")} className={`h-11 rounded-full px-4 ${banner.kind === "study" ? "bg-paper text-ink" : "border border-paper/40"}`}>
           Study
         </button>
+        {needsTap ? (
+          <button type="button" onClick={hear} className="h-11 rounded-full bg-paper px-4 font-medium text-ink">
+            Tap to hear
+          </button>
+        ) : null}
       </div>
     </div>
+      ) : null}
+    </>
   );
 }

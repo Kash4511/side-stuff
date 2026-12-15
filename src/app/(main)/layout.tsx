@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { SetupGuide } from "@/components/setup-guide";
 import { todayISO } from "@/lib/dates";
-import { ensureStats, loadOwnHabits, loadProfile, requireUser } from "@/lib/data";
+import { ensureStats, loadFriends, loadOwnHabits, loadProfile, requireUser } from "@/lib/data";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
 export const dynamic = "force-dynamic";
@@ -28,12 +28,14 @@ export default async function MainLayout({ children }: { children: React.ReactNo
 
   const ready = await ensureStats(profile);
   const today = todayISO(ready.timezone);
-  const [habits, examDay] = await Promise.all([
+  const [habits, examDay, friends] = await Promise.all([
     loadOwnHabits(user.id),
     supabase.from("daily_plans").select("is_exam_day").eq("user_id", user.id).eq("date", today).maybeSingle(),
+    loadFriends(),
   ]);
+  const requests = friends.cards.filter((card) => card.friendship_status === "pending" && card.direction === "incoming").length;
   return (
-    <AppShell profile={ready} habits={habits} exam={Boolean(examDay.data?.is_exam_day)}>
+    <AppShell profile={ready} habits={habits} exam={Boolean(examDay.data?.is_exam_day)} requests={requests}>
       {children}
     </AppShell>
   );

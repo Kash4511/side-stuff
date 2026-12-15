@@ -18,6 +18,7 @@ import {
 } from "@/lib/scoring";
 import type { DailyPlan, Habit, HabitLog, PointsDay, PrayerTimings, Profile, StudyUnit } from "@/lib/types";
 import { MILESTONES } from "@/lib/types";
+import { readLocalWeekdays, scheduledOn } from "@/lib/weekdays";
 
 export function DailyBoard({
   profile,
@@ -52,7 +53,12 @@ export function DailyBoard({
   const [popId, setPopId] = useState<string | null>(null);
   const [milestone, setMilestone] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [localDays, setLocalDays] = useState<Record<string, number>>({});
   const [, startTransition] = useTransition();
+
+  useEffect(() => {
+    setLocalDays(readLocalWeekdays(profile.id));
+  }, [profile.id]);
 
   useEffect(() => {
     const school = profile.asr_method === "standard" ? "0" : "1";
@@ -106,8 +112,13 @@ export function DailyBoard({
   const jobTarget = plan?.job_target ?? 10;
   const logByHabit = useMemo(() => new Map(localLogs.map((log) => [log.habit_id, log])), [localLogs]);
 
+  const dayHabits = useMemo(
+    () => habits.filter((habit) => scheduledOn(habit, date, localDays)),
+    [habits, date, localDays],
+  );
+
   const items = useMemo(() => {
-    return habits
+    return dayHabits
       .map((habit) => {
         const log = logByHabit.get(habit.id);
         const time = displayTime(habit, date, prayer);
@@ -122,7 +133,7 @@ export function DailyBoard({
         };
       })
       .sort((a, b) => a.minutes - b.minutes || a.habit.sort_order - b.habit.sort_order);
-  }, [habits, logByHabit, date, prayer, exam, jobTarget]);
+  }, [dayHabits, logByHabit, date, prayer, exam, jobTarget]);
 
   const viewingToday = date === todayISO(profile.timezone) || date === today;
   const upNextId = viewingToday && clock !== null
@@ -130,7 +141,7 @@ export function DailyBoard({
     : undefined;
 
   const live = scoreCounted(
-    habits.map((habit) => toScoreInput(habit, logByHabit.get(habit.id))),
+    dayHabits.map((habit) => toScoreInput(habit, logByHabit.get(habit.id))),
     exam,
     jobTarget,
   );
