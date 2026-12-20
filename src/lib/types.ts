@@ -2,6 +2,7 @@ export type HabitType = "checkbox" | "counter";
 export type AsrMethod = "hanafi" | "standard";
 export type Visibility = "friends" | "private";
 export type UnitStatus = "leftover" | "scheduled" | "done";
+export type TimeFormat = "12" | "24";
 
 export type Profile = {
   id: string;
@@ -17,6 +18,7 @@ export type Profile = {
   exam_date: string | null;
   reminder_enabled: boolean;
   reminder_minutes: number;
+  time_format?: TimeFormat;
   current_streak: number;
   longest_streak: number;
   stats_through: string | null;

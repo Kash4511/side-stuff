@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { addDays, todayISO } from "@/lib/dates";
 import { num } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -18,6 +19,7 @@ function asProfile(row: Profile): Profile {
     reminder_minutes: num(row.reminder_minutes),
     current_streak: num(row.current_streak),
     longest_streak: num(row.longest_streak),
+    time_format: row.time_format === "24" ? "24" : row.time_format === "12" ? "12" : undefined,
   };
 }
 
@@ -41,19 +43,19 @@ function asFriend(row: FriendCard): FriendCard {
   };
 }
 
-export async function requireUser() {
+export const requireUser = cache(async function requireUser() {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   return { supabase, user };
-}
+});
 
-export async function loadProfile(userId: string) {
+export const loadProfile = cache(async function loadProfile(userId: string) {
   const { supabase } = await requireUser();
   const { data } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle();
   return data ? asProfile(data as Profile) : null;
-}
+});
 
 /** Rebuilds materialized streaks once per civil day, then rereads the profile. */
 export async function ensureStats(profile: Profile) {
@@ -141,13 +143,13 @@ export async function loadLeaderboard(userId: string, today: string) {
   };
 }
 
-export async function loadOwnHabits(userId: string) {
+export const loadOwnHabits = cache(async function loadOwnHabits(userId: string) {
   const { supabase } = await requireUser();
   const { data } = await supabase.from("habits").select("*").eq("user_id", userId).order("sort_order");
   return (data ?? []) as Habit[];
-}
+});
 
-export async function loadPlan(userId: string) {
+export const loadPlan = cache(async function loadPlan(userId: string) {
   const { supabase } = await requireUser();
   const [plans, units] = await Promise.all([
     supabase.from("daily_plans").select("*").eq("user_id", userId).order("date"),
@@ -157,7 +159,7 @@ export async function loadPlan(userId: string) {
     plans: (plans.data ?? []) as DailyPlan[],
     units: (units.data ?? []) as StudyUnit[],
   };
-}
+});
 
 export async function loadFriendDetail(username: string) {
   const { supabase, user } = await requireUser();

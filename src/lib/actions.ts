@@ -7,7 +7,7 @@ import { blankFreshAccount } from "@/lib/blank-account";
 import { addDays, isFriday, todayISO } from "@/lib/dates";
 import { normalizeTime } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
-import type { AsrMethod, HabitType, Visibility } from "@/lib/types";
+import type { AsrMethod, HabitType, TimeFormat, Visibility } from "@/lib/types";
 
 async function context() {
   const supabase = await createClient();
@@ -19,6 +19,11 @@ async function context() {
 
 function refresh() {
   revalidatePath("/", "layout");
+}
+
+function refreshPlan() {
+  revalidatePath("/plan");
+  revalidatePath("/");
 }
 
 export async function saveLog(input: {
@@ -74,6 +79,7 @@ export async function updateProfile(input: {
   exam_date: string;
   reminder_enabled: boolean;
   reminder_minutes: number;
+  time_format: TimeFormat;
 }) {
   const { supabase, user } = await context();
   if (!user) return { error: "Not signed in." };
@@ -90,23 +96,28 @@ export async function updateProfile(input: {
     return { error: "That timezone is not recognized. Try Asia/Kolkata." };
   }
 
-  const { error } = await supabase
-    .from("profiles")
-    .update({
-      username,
-      display_name: input.display_name.trim() || username,
-      avatar_url: input.avatar_url.trim() || null,
-      city: input.city.trim() || "Hyderabad",
-      country: input.country.trim() || "India",
-      asr_method: input.asr_method,
-      visibility: input.visibility,
-      streak_threshold: Math.min(100, Math.max(1, Math.round(input.streak_threshold))),
-      timezone,
-      exam_date: /^\d{4}-\d{2}-\d{2}$/.test(input.exam_date) ? input.exam_date : null,
-      reminder_enabled: input.reminder_enabled,
-      reminder_minutes: Math.min(120, Math.max(1, Math.round(input.reminder_minutes))),
-    })
-    .eq("id", user.id);
+  const row = {
+    username,
+    display_name: input.display_name.trim() || username,
+    avatar_url: input.avatar_url.trim() || null,
+    city: input.city.trim() || "Hyderabad",
+    country: input.country.trim() || "India",
+    asr_method: input.asr_method,
+    visibility: input.visibility,
+    streak_threshold: Math.min(100, Math.max(1, Math.round(input.streak_threshold))),
+    timezone,
+    exam_date: /^\d{4}-\d{2}-\d{2}$/.test(input.exam_date) ? input.exam_date : null,
+    reminder_enabled: input.reminder_enabled,
+    reminder_minutes: Math.min(120, Math.max(1, Math.round(input.reminder_minutes))),
+    time_format: input.time_format === "24" ? "24" : "12",
+  };
+  let { error } = await supabase.from("profiles").update(row).eq("id", user.id);
+  let timeFormatSaved = true;
+  if (error && /time_format/i.test(error.message)) {
+    timeFormatSaved = false;
+    const { time_format: _clock, ...rest } = row;
+    ({ error } = await supabase.from("profiles").update(rest).eq("id", user.id));
+  }
 
   if (error) {
     if (error.code === "23505") return { error: "That username is taken." };
@@ -115,7 +126,7 @@ export async function updateProfile(input: {
 
   await supabase.rpc("recompute_user_stats", { p_user: user.id });
   refresh();
-  return { ok: true as const };
+  return { ok: true as const, timeFormatSaved };
 }
 
 export async function saveHabit(input: {
